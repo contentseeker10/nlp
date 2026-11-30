@@ -8,3 +8,5 @@ docs/
 
 out/
 build/
+
+CMakeUserPresets.json
