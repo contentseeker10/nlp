@@ -1,3 +1,10 @@
 # Docs
 
+docs/
 *.pdf
+*.pptx
+
+# Build
+
+out/
+build/
