@@ -13,11 +13,37 @@ find_package(utf8proc REQUIRED)
 find_package(OpenXLSX REQUIRED)
 find_package(GTest REQUIRED)
 
-add_executable(nlp main/main.cpp)
-
-target_link_libraries(nlp 
+add_library(nlp_core STATIC 
+    core/pymanager.cpp
+    core/pymanager.hpp
+    core/utils.cpp
+    core/utils.hpp
+)
+target_include_directories(nlp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(nlp_core PRIVATE 
     pybind11_all_do_not_use
     utf8proc::utf8proc
     OpenXLSX::OpenXLSX
-    gtest::gtest
+)
+
+add_library(nlp_modules STATIC
+    modules/analyzer/analyzer.cpp
+    modules/analyzer/analyzer.hpp
+    modules/extractor/extractor.cpp
+    modules/extractor/extractor.hpp
+    modules/preprocessor/preprocessor.cpp
+    modules/preprocessor/preprocessor.hpp
+    modules/solver/solver.cpp
+    modules/solver/solver.hpp
+)
+target_include_directories(nlp_modules PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(nlp_modules PRIVATE 
+    nlp_core
+)
+
+add_executable(nlp main/main.cpp)
+target_link_libraries(nlp PRIVATE
+    nlp_core
+    nlp_modules
+    # gtest::gtest
 )
