@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(pybind11 REQUIRED)
-find_package(utf8proc REQUIRED)
+find_package(uni-algo REQUIRED)
 find_package(OpenXLSX REQUIRED)
 find_package(GTest REQUIRED)
 
@@ -22,7 +22,7 @@ add_library(nlp_core STATIC
 target_include_directories(nlp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(nlp_core PUBLIC 
     pybind11::embed
-    utf8proc::utf8proc
+    uni-algo::uni-algo
     OpenXLSX::OpenXLSX
 )
 
