@@ -6,23 +6,38 @@
 
 #pragma once
 
-#include <pybind11/embed.h>
-
+#include <expected>
+#include <filesystem>
+#include <memory>
+#include <string>
 #include <string_view>
-
-namespace py = pybind11;
 
 class PyManager final {
 public:
-    PyManager()  = default;
-    ~PyManager() = default;
+    struct Config final {
+        std::filesystem::path scripts_dir{};
+        std::filesystem::path venv_site_packages{};
+    };
+
+    PyManager();
+    explicit PyManager(Config config);
+    ~PyManager();
 
     PyManager(const PyManager&)            = delete;
     PyManager& operator=(const PyManager&) = delete;
     PyManager(PyManager&&)                 = delete;
     PyManager& operator=(PyManager&&)      = delete;
 
-    void exec(std::string_view code) { py::exec(code); };
+    [[nodiscard]] std::expected<void, std::string>
+    exec(std::string_view code);
+
+    [[nodiscard]] std::expected<void, std::string>
+    add_search_path(const std::filesystem::path& path);
+
+    [[nodiscard]] std::expected<std::string, std::string>
+    call_str(std::string_view module_name, std::string_view func_name, std::string_view arg);
+
 private:
-    py::scoped_interpreter _intpr{};
+    struct Impl;
+    std::unique_ptr<Impl> _impl;
 };

@@ -24,10 +24,12 @@ add_library(nlp_core STATIC
     core/utils.hpp
 )
 target_include_directories(nlp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(nlp_core PUBLIC 
-    pybind11::embed
-    uni-algo::uni-algo
-    OpenXLSX::OpenXLSX
+target_link_libraries(nlp_core
+    PUBLIC
+        uni-algo::uni-algo
+        OpenXLSX::OpenXLSX
+    PRIVATE
+        pybind11::embed
 )
 
 add_library(nlp_modules STATIC

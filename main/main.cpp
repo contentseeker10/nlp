@@ -10,6 +10,7 @@
 
 #include <Windows.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <print>
 #include <string>
@@ -21,9 +22,10 @@ int main() {
     std::println("Hello nlp from C++!");
 
     PyManager py;
-    py.exec(R"(print("Hello nlp from Python!"))");
-
-    
+    if (auto res = py.exec(R"(print("Hello nlp from Python!"))"); !res) {
+        std::println(stderr, "Python error: {}", res.error());
+        return EXIT_FAILURE;
+    }
 
     return EXIT_SUCCESS;
 }
