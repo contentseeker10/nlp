@@ -17,7 +17,7 @@ if (MSVC)
     add_compile_options(/utf-8)
 endif()
 
-add_library(nlp_core STATIC 
+add_library(nlp_core STATIC
     core/pymanager.cpp
     core/pymanager.hpp
     core/utils.cpp
@@ -27,9 +27,9 @@ target_include_directories(nlp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(nlp_core
     PUBLIC
         uni-algo::uni-algo
-        OpenXLSX::OpenXLSX
     PRIVATE
         pybind11::embed
+        OpenXLSX::OpenXLSX
 )
 
 add_library(nlp_modules STATIC
@@ -43,15 +43,31 @@ add_library(nlp_modules STATIC
     modules/solver/solver.hpp
 )
 target_include_directories(nlp_modules PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(nlp_modules PRIVATE 
+target_link_libraries(nlp_modules PUBLIC
     nlp_core
 )
-
 target_compile_options(nlp_modules PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W4>)
 
 add_executable(nlp main/main.cpp)
 target_link_libraries(nlp PRIVATE
     nlp_core
     nlp_modules
-    # gtest::gtest
 )
+target_compile_options(nlp PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W4>)
+
+enable_testing()
+
+add_executable(nlp_tests
+    tests/preprocessor_test.cpp
+    tests/solver_test.cpp
+    tests/analyzer_extractor_test.cpp
+    tests/problem_bank_test.cpp
+)
+target_link_libraries(nlp_tests PRIVATE
+    nlp_core
+    nlp_modules
+    GTest::gtest_main
+)
+target_compile_options(nlp_tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W4>)
+
+add_test(NAME nlp_unit_tests COMMAND nlp_tests)

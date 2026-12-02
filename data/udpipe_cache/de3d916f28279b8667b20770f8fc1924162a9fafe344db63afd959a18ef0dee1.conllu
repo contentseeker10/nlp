@@ -1,0 +1,31 @@
+# generator = UDPipe 2, https://lindat.mff.cuni.cz/services/udpipe
+# udpipe_model = ukrainian-iu-ud-2.12-230717
+# udpipe_model_licence = CC BY-NC-SA
+# newdoc
+# newpar
+# sent_id = 1
+# text = Площа ромба дорівнює 48 см², а одна з діагоналей - 8 см.
+1	Площа	площа	NOUN	Ncfsnn	Animacy=Inan|Case=Nom|Gender=Fem|Number=Sing	3	nsubj	_	_
+2	ромба	ромб	NOUN	Ncmsgn	Animacy=Inan|Case=Gen|Gender=Masc|Number=Sing	1	nmod	_	_
+3	дорівнює	дорівнювати	VERB	Vmpip3s	Aspect=Imp|Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin	0	root	_	_
+4	48	48	NUM	Mlc-a	Case=Acc|NumType=Card|Uninflect=Yes	5	nummod:gov	_	_
+5	см²	см²	NOUN	Y	Abbr=Yes|Animacy=Inan|Case=Gen|Gender=Masc|Number=Plur|Uninflect=Yes	3	obj	_	SpaceAfter=No
+6	,	,	PUNCT	U	_	13	punct	_	_
+7	а	а	CCONJ	Ccs	_	13	cc	_	_
+8	одна	один	DET	Pi--f-sna	Case=Nom|Gender=Fem|Number=Sing|PronType=Ind	13	nsubj	_	_
+9	з	з	ADP	Spsg	Case=Gen	10	case	_	_
+10	діагоналей	діагональ	NOUN	Ncfpgn	Animacy=Inan|Case=Gen|Gender=Fem|Number=Plur	8	nmod	_	_
+11	-	-	PUNCT	U	PunctType=Dash	13	punct	_	_
+12	8	8	NUM	Mlc-n	Case=Nom|NumType=Card|Uninflect=Yes	13	nummod:gov	_	_
+13	см	см	NOUN	Y	Abbr=Yes|Animacy=Inan|Case=Gen|Gender=Masc|Number=Plur|Uninflect=Yes	3	conj	_	SpaceAfter=No
+14	.	.	PUNCT	U	_	3	punct	_	_
+
+# sent_id = 2
+# text = Чому дорівнює друга діагональ ромба?
+1	Чому	чому	ADV	Pq------r	PronType=Int	2	advmod	_	_
+2	дорівнює	дорівнювати	VERB	Vmpip3s	Aspect=Imp|Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin	0	root	_	_
+3	друга	другий	ADJ	Mlofsn	Case=Nom|Gender=Fem|Number=Sing|NumType=Ord	4	amod	_	_
+4	діагональ	діагональ	NOUN	Ncfsnn	Animacy=Inan|Case=Nom|Gender=Fem|Number=Sing	2	nsubj	_	_
+5	ромба	ромба	NOUN	Ncfsnn	Animacy=Inan|Case=Nom|Gender=Fem|Number=Sing	4	nmod	_	SpaceAfter=No
+6	?	?	PUNCT	U	_	2	punct	_	SpaceAfter=No
+
