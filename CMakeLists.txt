@@ -13,6 +13,10 @@ find_package(uni-algo REQUIRED)
 find_package(OpenXLSX REQUIRED)
 find_package(GTest REQUIRED)
 
+if (MSVC)
+    add_compile_options(/utf-8)
+endif()
+
 add_library(nlp_core STATIC 
     core/pymanager.cpp
     core/pymanager.hpp
