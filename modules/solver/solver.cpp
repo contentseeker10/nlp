@@ -7,6 +7,7 @@
 #include "solver.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <numbers>
@@ -18,6 +19,38 @@ namespace
     constexpr double kConsistencyRelTol = 1e-3;
     constexpr double kDegToRad = std::numbers::pi / 180.0;
     constexpr double kRadToDeg = 180.0 / std::numbers::pi;
+
+    constexpr auto kPropertyDescriptors = std::to_array<PropertyDescriptor>({
+        {GeometryProperty::Side,                "сторона",                                 "см",  ValueDomain::PositiveScalar,      "сторона",  ""},
+        {GeometryProperty::Perimeter,           "периметр",                                "см",  ValueDomain::PositiveScalar,      "периметр", ""},
+        {GeometryProperty::Area,                "площа",                                   "см²", ValueDomain::PositiveScalar,      "площа",    ""},
+        {GeometryProperty::AcuteAngle,          "гострий кут",                             "°",   ValueDomain::OpenAngle180,        "",         ""},
+        {GeometryProperty::ObtuseAngle,         "тупий кут",                               "°",   ValueDomain::OpenAngle180,        "",         ""},
+        {GeometryProperty::DiagLong,            "більша діагональ",                        "см",  ValueDomain::PositiveScalar,      "",         ""},
+        {GeometryProperty::DiagShort,           "менша діагональ",                         "см",  ValueDomain::PositiveScalar,      "",         ""},
+        {GeometryProperty::DiagKnown,           "діагональ",                               "см",  ValueDomain::PositiveScalar,      "",         ""},
+        {GeometryProperty::DiagOther,           "друга діагональ",                         "см",  ValueDomain::PositiveScalar,      "",         ""},
+        {GeometryProperty::Height,              "висота",                                  "см",  ValueDomain::PositiveScalar,      "висота",   ""},
+        {GeometryProperty::Inradius,            "радіус вписаного кола",                   "см",  ValueDomain::PositiveScalar,      "радіус",   ""},
+        {GeometryProperty::Indiameter,          "діаметр вписаного кола",                  "см",  ValueDomain::PositiveScalar,      "діаметр",  ""},
+        {GeometryProperty::Midline,             "середня лінія",                           "см",  ValueDomain::PositiveScalar,      "лінія",    "середній"},
+        {GeometryProperty::DiagSideAcuteAngle,  "кут між діагоналлю і стороною",           "°",   ValueDomain::OpenAngle180,        "",         ""},
+        {GeometryProperty::DiagSideObtuseAngle, "кут між діагоналлю і стороною (тупий)",   "°",   ValueDomain::OpenAngle180,        "",         ""},
+        {GeometryProperty::DiagRatio,           "відношення діагоналей",                   "",    ValueDomain::PositiveScalar,      "",         ""},
+        {GeometryProperty::AngleRatio,          "відношення кутів",                        "",    ValueDomain::PositiveScalar,      "",         ""},
+        {GeometryProperty::AngleDiff,           "різниця кутів",                           "°",   ValueDomain::NonNegativeAngleDiff,"",         ""},
+    });
+
+    constexpr PropertyDescriptor kUnknownPropertyDescriptor{
+        GeometryProperty::Side, "невідома величина", "", ValueDomain::PositiveScalar, "", ""
+    };
+
+    constexpr auto kFigureDescriptors = std::to_array<FigureDescriptor>({
+        {FigureKind::PlanarFigure,  "Планіметрична фігура", ""},
+        {FigureKind::Parallelogram, "Паралелограм",         "паралелограм"},
+        {FigureKind::Rhombus,       "Ромб",                 "ромб"},
+        {FigureKind::Square,        "Квадрат",              "квадрат"},
+    });
 
     [[nodiscard]] constexpr double to_rad(double deg) noexcept {
         return deg * kDegToRad;
@@ -32,38 +65,34 @@ namespace
         return std::abs(a - b) <= kConsistencyRelTol * scale;
     }
 
-    [[nodiscard]] bool is_angle_property(GeometryProperty prop) noexcept {
-        return prop == GeometryProperty::AcuteAngle
-            || prop == GeometryProperty::ObtuseAngle
-            || prop == GeometryProperty::DiagSideAcuteAngle
-            || prop == GeometryProperty::DiagSideObtuseAngle;
-    }
-
     [[nodiscard]] std::expected<void, std::string> validate_fact(const Fact& fact) {
+        const auto& desc = describe_property(fact.property);
         if (!std::isfinite(fact.value)) {
             return std::unexpected(std::format(
-                "Некоректне числове значення для властивості '{}'",
-                property_name_uk(fact.property)));
+                "Некоректне числове значення для властивості '{}'", desc.name_uk));
         }
-        if (fact.property == GeometryProperty::AngleDiff) {
-            if (fact.value < 0.0 || fact.value >= 180.0) {
-                return std::unexpected(std::format(
-                    "Різниця кутів ({}) повинна бути в межах [0; 180)", fact.value));
-            }
-            return {};
-        }
-        if (is_angle_property(fact.property)) {
-            if (fact.value <= 0.0 || fact.value >= 180.0) {
-                return std::unexpected(std::format(
-                    "Значення кута '{}' ({}) повинно бути в межах (0; 180)",
-                    property_name_uk(fact.property), fact.value));
-            }
-            return {};
-        }
-        if (fact.value <= 0.0) {
-            return std::unexpected(std::format(
-                "Величина '{}' ({}) повинна бути додатною",
-                property_name_uk(fact.property), fact.value));
+
+        switch (desc.domain) {
+            case ValueDomain::NonNegativeAngleDiff:
+                if (fact.value < 0.0 || fact.value >= 180.0) {
+                    return std::unexpected(std::format(
+                        "Різниця кутів ({}) повинна бути в межах [0; 180)", fact.value));
+                }
+                return {};
+            case ValueDomain::OpenAngle180:
+                if (fact.value <= 0.0 || fact.value >= 180.0) {
+                    return std::unexpected(std::format(
+                        "Значення кута '{}' ({}) повинно бути в межах (0; 180)",
+                        desc.name_uk, fact.value));
+                }
+                return {};
+            case ValueDomain::PositiveScalar:
+                if (fact.value <= 0.0) {
+                    return std::unexpected(std::format(
+                        "Величина '{}' ({}) повинна бути додатною",
+                        desc.name_uk, fact.value));
+                }
+                return {};
         }
         return {};
     }
@@ -594,64 +623,36 @@ namespace
     }
 }
 
-std::string_view property_name_uk(GeometryProperty prop) noexcept {
-    switch (prop) {
-        case GeometryProperty::Side:                return "сторона";
-        case GeometryProperty::Perimeter:           return "периметр";
-        case GeometryProperty::Area:                return "площа";
-        case GeometryProperty::AcuteAngle:          return "гострий кут";
-        case GeometryProperty::ObtuseAngle:         return "тупий кут";
-        case GeometryProperty::DiagLong:            return "більша діагональ";
-        case GeometryProperty::DiagShort:           return "менша діагональ";
-        case GeometryProperty::DiagKnown:           return "діагональ";
-        case GeometryProperty::DiagOther:           return "друга діагональ";
-        case GeometryProperty::Height:              return "висота";
-        case GeometryProperty::Inradius:            return "радіус вписаного кола";
-        case GeometryProperty::Indiameter:          return "діаметр вписаного кола";
-        case GeometryProperty::Midline:             return "середня лінія";
-        case GeometryProperty::DiagSideAcuteAngle:  return "кут між діагоналлю і стороною";
-        case GeometryProperty::DiagSideObtuseAngle: return "кут між діагоналлю і стороною (тупий)";
-        case GeometryProperty::DiagRatio:           return "відношення діагоналей";
-        case GeometryProperty::AngleRatio:          return "відношення кутів";
-        case GeometryProperty::AngleDiff:           return "різниця кутів";
+std::span<const PropertyDescriptor> property_descriptors() noexcept {
+    return kPropertyDescriptors;
+}
+
+const PropertyDescriptor& describe_property(GeometryProperty prop) noexcept {
+    for (const auto& desc : kPropertyDescriptors) {
+        if (desc.property == prop) {
+            return desc;
+        }
     }
-    return "невідома величина";
+    return kUnknownPropertyDescriptor;
+}
+
+std::span<const FigureDescriptor> figure_descriptors() noexcept {
+    return kFigureDescriptors;
+}
+
+std::string_view property_name_uk(GeometryProperty prop) noexcept {
+    return describe_property(prop).name_uk;
 }
 
 std::string_view property_unit(GeometryProperty prop) noexcept {
-    switch (prop) {
-        case GeometryProperty::Side:
-        case GeometryProperty::Perimeter:
-        case GeometryProperty::DiagLong:
-        case GeometryProperty::DiagShort:
-        case GeometryProperty::DiagKnown:
-        case GeometryProperty::DiagOther:
-        case GeometryProperty::Height:
-        case GeometryProperty::Inradius:
-        case GeometryProperty::Indiameter:
-        case GeometryProperty::Midline:
-            return "см";
-        case GeometryProperty::Area:
-            return "см²";
-        case GeometryProperty::AcuteAngle:
-        case GeometryProperty::ObtuseAngle:
-        case GeometryProperty::DiagSideAcuteAngle:
-        case GeometryProperty::DiagSideObtuseAngle:
-        case GeometryProperty::AngleDiff:
-            return "°";
-        case GeometryProperty::DiagRatio:
-        case GeometryProperty::AngleRatio:
-            return "";
-    }
-    return "";
+    return describe_property(prop).unit;
 }
 
 std::string_view figure_name_uk(FigureKind kind) noexcept {
-    switch (kind) {
-        case FigureKind::PlanarFigure:  return "Планіметрична фігура";
-        case FigureKind::Parallelogram: return "Паралелограм";
-        case FigureKind::Rhombus:       return "Ромб";
-        case FigureKind::Square:        return "Квадрат";
+    for (const auto& desc : kFigureDescriptors) {
+        if (desc.kind == kind) {
+            return desc.name_uk;
+        }
     }
     return "Фігура";
 }

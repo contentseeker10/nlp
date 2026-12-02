@@ -8,6 +8,8 @@
 
 #include "core/utils.hpp"
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <ranges>
@@ -15,6 +17,36 @@
 
 namespace
 {
+    constexpr auto kQueryVerbs = std::to_array<std::string_view>({
+        "знайти", "знаходити", "обчислити", "обчислювати",
+        "визначити", "визначати", "розрахувати", "розраховувати", "порахувати"
+    });
+
+    constexpr auto kInterrogatives = std::to_array<std::string_view>({
+        "чому", "який", "яка", "яке", "які", "скільки"
+    });
+
+    constexpr auto kDiagonalLemmas = std::to_array<std::string_view>({
+        "діагональ", "діагонал", "бісектриса"
+    });
+
+    struct ModifierRule final {
+        std::string_view mod_a;
+        std::string_view mod_b;
+        GeometryProperty property;
+    };
+
+    constexpr auto kDiagonalModifierRules = std::to_array<ModifierRule>({
+        {"більший", "довший",   GeometryProperty::DiagLong},
+        {"менший",  "коротший", GeometryProperty::DiagShort},
+        {"другий",  "інший",    GeometryProperty::DiagOther},
+    });
+
+    constexpr auto kAngleModifierRules = std::to_array<ModifierRule>({
+        {"тупий",   "більший", GeometryProperty::ObtuseAngle},
+        {"гострий", "менший",  GeometryProperty::AcuteAngle},
+    });
+
     [[nodiscard]] std::string_view trim_cr(std::string_view sv) noexcept {
         if (!sv.empty() && sv.back() == '\r') {
             sv.remove_suffix(1);
@@ -34,27 +66,12 @@ namespace
     }
 
     [[nodiscard]] bool is_query_verb_lemma(std::string_view lemma) noexcept {
-        return lemma == "знайти"
-            || lemma == "знаходити"
-            || lemma == "обчислити"
-            || lemma == "обчислювати"
-            || lemma == "визначити"
-            || lemma == "визначати"
-            || lemma == "розрахувати"
-            || lemma == "розраховувати"
-            || lemma == "порахувати";
+        return std::ranges::contains(kQueryVerbs, lemma);
     }
 
     [[nodiscard]] bool is_interrogative_token(const ConlluToken& tok) noexcept {
-        if (tok.feats.find("PronType=Int") != std::string::npos) {
-            return true;
-        }
-        return tok.lemma == "чому"
-            || tok.lemma == "який"
-            || tok.lemma == "яка"
-            || tok.lemma == "яке"
-            || tok.lemma == "які"
-            || tok.lemma == "скільки";
+        return tok.feats.find("PronType=Int") != std::string::npos
+            || std::ranges::contains(kInterrogatives, tok.lemma);
     }
 
     [[nodiscard]] bool is_query_sentence_impl(const ConlluSentence& sent) noexcept {
@@ -176,21 +193,20 @@ bool ConlluSentence::has_child_lemma(int head_id,
 }
 
 bool is_diagonal_lemma(std::string_view lower_lemma) noexcept {
-    return lower_lemma == "діагональ"
-        || lower_lemma == "діагонал"
-        || lower_lemma == "бісектриса";
+    return std::ranges::contains(kDiagonalLemmas, lower_lemma);
 }
 
 bool is_geometric_noun_lemma(std::string_view lower_lemma) noexcept {
-    return lower_lemma == "сторона"
-        || lower_lemma == "периметр"
-        || lower_lemma == "площа"
-        || lower_lemma == "висота"
-        || lower_lemma == "лінія"
-        || lower_lemma == "радіус"
-        || lower_lemma == "діаметр"
-        || is_diagonal_lemma(lower_lemma)
-        || lower_lemma == "кут";
+    if (lower_lemma.empty()) return false;
+    if (is_diagonal_lemma(lower_lemma) || lower_lemma == "кут") {
+        return true;
+    }
+    for (const auto& desc : property_descriptors()) {
+        if (!desc.primary_lemma.empty() && desc.primary_lemma == lower_lemma) {
+            return true;
+        }
+    }
+    return false;
 }
 
 std::optional<GeometryProperty>
@@ -199,46 +215,39 @@ classify_geometric_noun(const ConlluSentence& sent,
                         std::optional<double> numeric_value) {
     const std::string_view lemma = noun.lemma;
 
-    if (lemma == "периметр") return GeometryProperty::Perimeter;
-    if (lemma == "площа")    return GeometryProperty::Area;
-    if (lemma == "висота")   return GeometryProperty::Height;
-    if (lemma == "радіус")   return GeometryProperty::Inradius;
-    if (lemma == "діаметр")  return GeometryProperty::Indiameter;
-    if (lemma == "сторона")  return GeometryProperty::Side;
-
-    if (lemma == "лінія") {
-        if (sent.has_child_lemma(noun.id, "середній")
-            || sent.contains_lemma("середній")) {
-            return GeometryProperty::Midline;
+    for (const auto& desc : property_descriptors()) {
+        if (desc.primary_lemma.empty() || desc.primary_lemma != lemma) {
+            continue;
+        }
+        if (desc.required_modifier.empty()
+            || sent.has_child_lemma(noun.id, desc.required_modifier)
+            || sent.contains_lemma(desc.required_modifier)) {
+            return desc.property;
         }
     }
 
     if (is_diagonal_lemma(lemma)) {
-        if (sent.has_child_lemma(noun.id, "більший", "довший")) {
-            return GeometryProperty::DiagLong;
-        }
-        if (sent.has_child_lemma(noun.id, "менший", "коротший")) {
-            return GeometryProperty::DiagShort;
-        }
-        if (sent.has_child_lemma(noun.id, "другий", "інший")) {
-            return GeometryProperty::DiagOther;
+        for (const auto& rule : kDiagonalModifierRules) {
+            if (sent.has_child_lemma(noun.id, rule.mod_a, rule.mod_b)) {
+                return rule.property;
+            }
         }
         return numeric_value.has_value() ? GeometryProperty::DiagKnown : GeometryProperty::DiagOther;
     }
 
     if (lemma == "кут") {
         if (!numeric_value.has_value()) {
-            const bool has_diag = sent.contains_lemma("діагональ")
-                               || sent.contains_lemma("діагонал");
+            const bool has_diag = std::ranges::any_of(kDiagonalLemmas, [&sent](std::string_view dl) {
+                return sent.contains_lemma(dl);
+            });
             if (has_diag && sent.contains_lemma("сторона")) {
                 return GeometryProperty::DiagSideAcuteAngle;
             }
         }
-        if (sent.has_child_lemma(noun.id, "тупий", "більший")) {
-            return GeometryProperty::ObtuseAngle;
-        }
-        if (sent.has_child_lemma(noun.id, "гострий", "менший")) {
-            return GeometryProperty::AcuteAngle;
+        for (const auto& rule : kAngleModifierRules) {
+            if (sent.has_child_lemma(noun.id, rule.mod_a, rule.mod_b)) {
+                return rule.property;
+            }
         }
         if (numeric_value.has_value() && *numeric_value > 90.0) {
             return GeometryProperty::ObtuseAngle;
@@ -321,15 +330,7 @@ std::expected<std::string, std::string> PyUdpipeClient::parse_to_conllu(std::str
     return _py.call_str("udpipe_bridge", "parse", text);
 }
 
-std::expected<AnalysisResult, std::string> Analyzer::analyze(std::string_view prepared_text) const {
-    auto conllu = _client.parse_to_conllu(prepared_text);
-    if (!conllu) {
-        return std::unexpected(conllu.error());
-    }
-    return analyze_conllu(*conllu);
-}
-
-std::expected<AnalysisResult, std::string> Analyzer::analyze_conllu(std::string_view raw_conllu) {
+std::expected<AnalysisResult, std::string> analyze_conllu(std::string_view raw_conllu) {
     auto doc = parse_conllu(raw_conllu);
     if (!doc) {
         return std::unexpected(doc.error());

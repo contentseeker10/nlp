@@ -9,6 +9,7 @@
 #include "core/utils.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -18,36 +19,61 @@
 
 namespace
 {
-    struct UnitInfo final {
+    struct UnitEntry final {
+        std::string_view lemma;
         double scale{1.0};
         bool is_angle{false};
-        bool is_area{false};
     };
 
-    [[nodiscard]] std::optional<UnitInfo> parse_unit_lemma(std::string_view lower_lemma,
-                                                           std::string_view lower_form) noexcept {
-        if (lower_lemma == "см" || lower_form == "см")     return UnitInfo{1.0, false, false};
-        if (lower_lemma == "мм" || lower_form == "мм")     return UnitInfo{0.1, false, false};
-        if (lower_lemma == "дм" || lower_form == "дм")     return UnitInfo{10.0, false, false};
-        if (lower_lemma == "м"  || lower_form == "м")      return UnitInfo{100.0, false, false};
-        if (lower_lemma == "км" || lower_form == "км")     return UnitInfo{100000.0, false, false};
-        if (lower_lemma == "см²" || lower_form == "см²")   return UnitInfo{1.0, false, true};
-        if (lower_lemma == "мм²" || lower_form == "мм²")   return UnitInfo{0.01, false, true};
-        if (lower_lemma == "дм²" || lower_form == "дм²")   return UnitInfo{100.0, false, true};
-        if (lower_lemma == "м²"  || lower_form == "м²")    return UnitInfo{10000.0, false, true};
-        if (lower_lemma == "км²" || lower_form == "км²")   return UnitInfo{1e10, false, true};
-        if (lower_lemma == "градус" || lower_lemma == "градусів") {
-            return UnitInfo{1.0, true, false};
+    constexpr auto kUnitTable = std::to_array<UnitEntry>({
+        {"см",       1.0,      false},
+        {"мм",       0.1,      false},
+        {"дм",       10.0,     false},
+        {"м",        100.0,    false},
+        {"км",       100000.0, false},
+        {"см²",      1.0,      false},
+        {"мм²",      0.01,     false},
+        {"дм²",      100.0,    false},
+        {"м²",       10000.0,  false},
+        {"км²",      1e10,     false},
+        {"градус",   1.0,      true},
+        {"градусів", 1.0,      true},
+    });
+
+    struct MultiplierEntry final {
+        std::string_view word;
+        double factor;
+    };
+
+    constexpr auto kMultiplierWords = std::to_array<MultiplierEntry>({
+        {"вдвічі",   2.0},
+        {"удвічі",   2.0},
+        {"втричі",   3.0},
+        {"утрічі",   3.0},
+        {"вчетверо", 4.0},
+        {"учетверо", 4.0},
+    });
+
+    constexpr auto kPlaceholderPronouns = std::to_array<std::string_view>({
+        "один", "перший", "другий", "кожен", "кожний"
+    });
+
+    constexpr auto kComparisonLemmas = std::to_array<std::string_view>({
+        "більший", "менший", "довший", "коротший"
+    });
+
+    [[nodiscard]] std::optional<UnitEntry> parse_unit_lemma(std::string_view lower_lemma,
+                                                            std::string_view lower_form) noexcept {
+        for (const auto& entry : kUnitTable) {
+            if (lower_lemma == entry.lemma || lower_form == entry.lemma) {
+                return entry;
+            }
         }
         return std::nullopt;
     }
 
     [[nodiscard]] bool is_placeholder_pronoun(std::string_view lemma) noexcept {
-        return lemma == "один"
-            || lemma == "перший"
-            || lemma == "другий"
-            || lemma == "кожен"
-            || lemma == "кожний";
+        return std::ranges::contains(kPlaceholderPronouns, lemma);
     }
 
     [[nodiscard]] bool sentence_contains_diag(const ConlluSentence& sent) noexcept {
@@ -57,6 +83,12 @@ namespace
             }
         }
         return false;
+    }
+
+    [[nodiscard]] bool sentence_has_comparison(const ConlluSentence& sent) noexcept {
+        return std::ranges::any_of(kComparisonLemmas, [&sent](std::string_view lemma) {
+            return sent.contains_lemma(lemma);
+        });
     }
 
     struct NumberSpan final {
@@ -124,15 +156,10 @@ namespace
     [[nodiscard]] std::optional<double> detect_multiplier_word(const ConlluSentence& sent,
                                                                std::vector<NumberSpan>& numbers) {
         for (const auto& tok : sent.tokens) {
-            if (tok.lemma == "вдвічі" || tok.lemma == "удвічі"
-                || tok.form_lower == "вдвічі" || tok.form_lower == "удвічі") {
-                return 2.0;
-            }
-            if (tok.lemma == "втричі" || tok.lemma == "утрічі" || tok.form_lower == "втричі") {
-                return 3.0;
-            }
-            if (tok.lemma == "вчетверо" || tok.lemma == "учетверо" || tok.form_lower == "вчетверо") {
-                return 4.0;
+            for (const auto& entry : kMultiplierWords) {
+                if (tok.lemma == entry.word || tok.form_lower == entry.word) {
+                    return entry.factor;
+                }
             }
         }
 
@@ -226,6 +253,134 @@ namespace
         }
         return cur->id;
     }
+
+    struct SentenceExtractionContext final {
+        const ConlluSentence& sent;
+        std::vector<NumberSpan>& numbers;
+        std::vector<Fact>& facts;
+        bool has_diag{};
+        bool has_angle{};
+        bool has_side{};
+        bool has_comp{};
+    };
+
+    using SentenceExtractionRule = void(*)(SentenceExtractionContext&);
+
+    void apply_ratio_rule(SentenceExtractionContext& ctx) {
+        if (!ctx.sent.contains_lemma("відноситися") && !ctx.sent.contains_lemma("відношення")) {
+            return;
+        }
+        const auto ratio = extract_ratio_span(ctx.sent, ctx.numbers);
+        if (!ratio.has_value()) {
+            return;
+        }
+        const double lo = std::min(ratio->first, ratio->second);
+        const double hi = std::max(ratio->first, ratio->second);
+        if (lo <= 0.0) {
+            return;
+        }
+        if (ctx.has_diag) {
+            ctx.facts.push_back(Fact{GeometryProperty::DiagRatio, hi / lo});
+        } else if (ctx.has_angle) {
+            ctx.facts.push_back(Fact{GeometryProperty::AngleRatio, hi / lo});
+        }
+    }
+
+    void apply_multiplier_rule(SentenceExtractionContext& ctx) {
+        if (!ctx.has_comp) {
+            return;
+        }
+        const auto mult = detect_multiplier_word(ctx.sent, ctx.numbers);
+        if (!mult.has_value()) {
+            return;
+        }
+        if (ctx.has_angle) {
+            ctx.facts.push_back(Fact{GeometryProperty::AngleRatio, *mult});
+        } else if (ctx.has_diag) {
+            ctx.facts.push_back(Fact{GeometryProperty::DiagRatio, *mult});
+        }
+    }
+
+    void apply_angle_diff_rule(SentenceExtractionContext& ctx) {
+        if (!ctx.has_angle || !ctx.has_comp || !ctx.sent.contains_lemma("на")) {
+            return;
+        }
+        for (auto& num : ctx.numbers) {
+            if (num.consumed || !num.is_angle) continue;
+            if (num.idx > 0 && ctx.sent.tokens[num.idx - 1].lemma == "на") {
+                ctx.facts.push_back(Fact{GeometryProperty::AngleDiff, num.normalized_value});
+                num.consumed = true;
+                return;
+            }
+        }
+    }
+
+    void apply_diag_side_angle_rule(SentenceExtractionContext& ctx) {
+        if (!ctx.has_diag || !ctx.has_side || !ctx.has_angle) {
+            return;
+        }
+        for (auto& num : ctx.numbers) {
+            if (num.consumed || !num.is_angle) continue;
+            const auto prop = num.normalized_value <= 45.0
+                ? GeometryProperty::DiagSideAcuteAngle
+                : GeometryProperty::DiagSideObtuseAngle;
+            ctx.facts.push_back(Fact{prop, num.normalized_value});
+            num.consumed = true;
+            return;
+        }
+    }
+
+    void apply_dependency_binding_rule(SentenceExtractionContext& ctx) {
+        std::unordered_map<int, std::vector<std::size_t>> groups;
+        std::vector<int> group_order;
+        for (std::size_t k = 0; k < ctx.numbers.size(); ++k) {
+            if (ctx.numbers[k].consumed) continue;
+            const int gid = root_group_id(ctx.sent, ctx.numbers[k]);
+            if (!groups.contains(gid)) {
+                group_order.push_back(gid);
+            }
+            groups[gid].push_back(k);
+        }
+
+        for (int gid : group_order) {
+            const auto& idxs = groups[gid];
+            const NumberSpan& primary = ctx.numbers[idxs.front()];
+            const ConlluToken* subj = find_subject_for_anchor(ctx.sent, primary);
+            if (subj == nullptr) continue;
+
+            if (idxs.size() == 2 && is_diagonal_lemma(subj->lemma)) {
+                const double v1 = ctx.numbers[idxs[0]].normalized_value;
+                const double v2 = ctx.numbers[idxs[1]].normalized_value;
+                ctx.facts.push_back(Fact{GeometryProperty::DiagShort, std::min(v1, v2)});
+                ctx.facts.push_back(Fact{GeometryProperty::DiagLong, std::max(v1, v2)});
+                continue;
+            }
+            if (idxs.size() == 2 && subj->lemma == "кут") {
+                const double v1 = ctx.numbers[idxs[0]].normalized_value;
+                const double v2 = ctx.numbers[idxs[1]].normalized_value;
+                ctx.facts.push_back(Fact{GeometryProperty::AcuteAngle, std::min(v1, v2)});
+                ctx.facts.push_back(Fact{GeometryProperty::ObtuseAngle, std::max(v1, v2)});
+                continue;
+            }
+
+            for (std::size_t idx : idxs) {
+                const auto& span = ctx.numbers[idx];
+                const ConlluToken* local_subj = find_subject_for_anchor(ctx.sent, span);
+                const ConlluToken* effective = local_subj != nullptr ? local_subj : subj;
+                if (auto prop = classify_geometric_noun(ctx.sent, *effective, span.normalized_value)) {
+                    ctx.facts.push_back(Fact{*prop, span.normalized_value});
+                }
+            }
+        }
+    }
+
+    constexpr auto kSentenceRules = std::to_array<SentenceExtractionRule>({
+        apply_ratio_rule,
+        apply_multiplier_rule,
+        apply_angle_diff_rule,
+        apply_diag_side_angle_rule,
+        apply_dependency_binding_rule,
+    });
 }
 
 std::expected<ExtractedProblem, std::string>
@@ -236,8 +391,11 @@ Extractor::extract(const AnalysisResult& analysis) const {
     for (std::size_t s_idx = 0; s_idx < analysis.document.sentences.size(); ++s_idx) {
         const auto& sent = analysis.document.sentences[s_idx];
 
-        if (sent.contains_lemma("квадрат")) {
-            problem.figure = FigureKind::Square;
+        for (const auto& fig : figure_descriptors()) {
+            if (!fig.trigger_lemma.empty() && fig.kind != FigureKind::Rhombus
+                && sent.contains_lemma(fig.trigger_lemma)) {
+                problem.figure = fig.kind;
+            }
         }
 
         if (s_idx < analysis.is_query_sentence.size() && analysis.is_query_sentence[s_idx]) {
@@ -245,102 +403,18 @@ Extractor::extract(const AnalysisResult& analysis) const {
         }
 
         auto numbers = scan_numbers(sent);
+        SentenceExtractionContext ctx{
+            .sent = sent,
+            .numbers = numbers,
+            .facts = problem.facts,
+            .has_diag = sentence_contains_diag(sent),
+            .has_angle = sent.contains_lemma("кут"),
+            .has_side = sent.contains_lemma("сторона"),
+            .has_comp = sentence_has_comparison(sent),
+        };
 
-        const bool has_diag = sentence_contains_diag(sent);
-        const bool has_angle = sent.contains_lemma("кут");
-        const bool has_side = sent.contains_lemma("сторона");
-        const bool has_comp = sent.contains_lemma("більший")
-                           || sent.contains_lemma("менший")
-                           || sent.contains_lemma("довший")
-                           || sent.contains_lemma("коротший");
-
-        if (sent.contains_lemma("відноситися") || sent.contains_lemma("відношення")) {
-            if (auto ratio = extract_ratio_span(sent, numbers)) {
-                const double lo = std::min(ratio->first, ratio->second);
-                const double hi = std::max(ratio->first, ratio->second);
-                if (lo > 0.0) {
-                    if (has_diag) {
-                        problem.facts.push_back(Fact{GeometryProperty::DiagRatio, hi / lo});
-                    } else if (has_angle) {
-                        problem.facts.push_back(Fact{GeometryProperty::AngleRatio, hi / lo});
-                    }
-                }
-            }
-        }
-
-        if (has_comp) {
-            if (auto mult = detect_multiplier_word(sent, numbers)) {
-                if (has_angle) {
-                    problem.facts.push_back(Fact{GeometryProperty::AngleRatio, *mult});
-                } else if (has_diag) {
-                    problem.facts.push_back(Fact{GeometryProperty::DiagRatio, *mult});
-                }
-            }
-        }
-
-        if (has_angle && has_comp && sent.contains_lemma("на")) {
-            for (auto& num : numbers) {
-                if (num.consumed || !num.is_angle) continue;
-                if (num.idx > 0 && sent.tokens[num.idx - 1].lemma == "на") {
-                    problem.facts.push_back(Fact{GeometryProperty::AngleDiff, num.normalized_value});
-                    num.consumed = true;
-                    break;
-                }
-            }
-        }
-
-        if (has_diag && has_side && has_angle) {
-            for (auto& num : numbers) {
-                if (num.consumed || !num.is_angle) continue;
-                const auto prop = num.normalized_value <= 45.0
-                    ? GeometryProperty::DiagSideAcuteAngle
-                    : GeometryProperty::DiagSideObtuseAngle;
-                problem.facts.push_back(Fact{prop, num.normalized_value});
-                num.consumed = true;
-                break;
-            }
-        }
-
-        std::unordered_map<int, std::vector<std::size_t>> groups;
-        std::vector<int> group_order;
-        for (std::size_t k = 0; k < numbers.size(); ++k) {
-            if (numbers[k].consumed) continue;
-            const int gid = root_group_id(sent, numbers[k]);
-            if (!groups.contains(gid)) {
-                group_order.push_back(gid);
-            }
-            groups[gid].push_back(k);
-        }
-
-        for (int gid : group_order) {
-            const auto& idxs = groups[gid];
-            const NumberSpan& primary = numbers[idxs.front()];
-            const ConlluToken* subj = find_subject_for_anchor(sent, primary);
-            if (subj == nullptr) continue;
-
-            if (idxs.size() == 2 && is_diagonal_lemma(subj->lemma)) {
-                const double v1 = numbers[idxs[0]].normalized_value;
-                const double v2 = numbers[idxs[1]].normalized_value;
-                problem.facts.push_back(Fact{GeometryProperty::DiagShort, std::min(v1, v2)});
-                problem.facts.push_back(Fact{GeometryProperty::DiagLong, std::max(v1, v2)});
-                continue;
-            }
-            if (idxs.size() == 2 && subj->lemma == "кут") {
-                const double v1 = numbers[idxs[0]].normalized_value;
-                const double v2 = numbers[idxs[1]].normalized_value;
-                problem.facts.push_back(Fact{GeometryProperty::AcuteAngle, std::min(v1, v2)});
-                problem.facts.push_back(Fact{GeometryProperty::ObtuseAngle, std::max(v1, v2)});
-                continue;
-            }
-
-            for (std::size_t idx : idxs) {
-                const auto& span = numbers[idx];
-                const ConlluToken* local_subj = find_subject_for_anchor(sent, span);
-                const ConlluToken* effective = local_subj != nullptr ? local_subj : subj;
-                if (auto prop = classify_geometric_noun(sent, *effective, span.normalized_value)) {
-                    problem.facts.push_back(Fact{*prop, span.normalized_value});
-                }
-            }
+        for (const auto rule : kSentenceRules) {
+            rule(ctx);
         }
     }
 

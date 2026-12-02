@@ -64,9 +64,10 @@ namespace
         Solution solution;
     };
 
+    template <UdpipeClient Client>
     [[nodiscard]] std::expected<PipelineOutput, std::string>
     run_pipeline(const Preprocessor& preprocessor,
-                 const Analyzer& analyzer,
+                 const Analyzer<Client>& analyzer,
                  const Extractor& extractor,
                  const Solver& solver,
                  std::string_view raw_text) {
@@ -95,9 +96,10 @@ namespace
         };
     }
 
+    template <UdpipeClient Client>
     [[nodiscard]] int run_bank(const std::filesystem::path& xlsx_path,
                                const Preprocessor& preprocessor,
-                               const Analyzer& analyzer,
+                               const Analyzer<Client>& analyzer,
                                const Extractor& extractor,
                                const Solver& solver) {
         if (!std::filesystem::exists(xlsx_path)) {

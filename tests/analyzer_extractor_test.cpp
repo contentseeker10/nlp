@@ -12,17 +12,19 @@
 
 namespace
 {
-    class StubUdpipeClient final : public IUdpipeClient {
+    class StubUdpipeClient final {
     public:
         explicit StubUdpipeClient(std::string conllu) : _conllu{std::move(conllu)} {}
 
-        std::expected<std::string, std::string> parse_to_conllu(std::string_view) override {
+        std::expected<std::string, std::string> parse_to_conllu(std::string_view) const {
             return _conllu;
         }
 
     private:
         std::string _conllu;
     };
+
+    static_assert(UdpipeClient<StubUdpipeClient>);
 
     constexpr const char* kSampleConllu =
         "# sent_id = 1\n"

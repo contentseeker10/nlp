@@ -9,6 +9,7 @@
 #include "core/pymanager.hpp"
 #include "modules/solver/solver.hpp"
 
+#include <concepts>
 #include <expected>
 #include <optional>
 #include <string>
@@ -53,24 +54,23 @@ classify_geometric_noun(const ConlluSentence& sent,
                         const ConlluToken& noun,
                         std::optional<double> numeric_value = std::nullopt);
 
-class IUdpipeClient {
-public:
-    virtual ~IUdpipeClient() = default;
-
-    [[nodiscard]] virtual std::expected<std::string, std::string>
-    parse_to_conllu(std::string_view text) = 0;
+template <typename T>
+concept UdpipeClient = requires(T& client, std::string_view text) {
+    { client.parse_to_conllu(text) } -> std::same_as<std::expected<std::string, std::string>>;
 };
 
-class PyUdpipeClient final : public IUdpipeClient {
+class PyUdpipeClient final {
 public:
     explicit PyUdpipeClient(PyManager& py) noexcept : _py{py} {}
 
     [[nodiscard]] std::expected<std::string, std::string>
-    parse_to_conllu(std::string_view text) override;
+    parse_to_conllu(std::string_view text);
 
 private:
     PyManager& _py;
 };
+
+static_assert(UdpipeClient<PyUdpipeClient>);
 
 struct AnalysisResult final {
     ConlluDocument document;
@@ -78,16 +78,23 @@ struct AnalysisResult final {
     QueryTarget target{};
 };
 
+[[nodiscard]] std::expected<AnalysisResult, std::string>
+analyze_conllu(std::string_view raw_conllu);
+
+template <UdpipeClient Client>
 class Analyzer final {
 public:
-    explicit Analyzer(IUdpipeClient& client) noexcept : _client{client} {}
+    explicit Analyzer(Client& client) noexcept : _client{client} {}
 
     [[nodiscard]] std::expected<AnalysisResult, std::string>
-    analyze(std::string_view prepared_text) const;
-
-    [[nodiscard]] static std::expected<AnalysisResult, std::string>
-    analyze_conllu(std::string_view raw_conllu);
+    analyze(std::string_view prepared_text) const {
+        auto conllu = _client.parse_to_conllu(prepared_text);
+        if (!conllu) {
+            return std::unexpected(conllu.error());
+        }
+        return analyze_conllu(*conllu);
+    }
 
 private:
-    IUdpipeClient& _client;
+    Client& _client;
 };

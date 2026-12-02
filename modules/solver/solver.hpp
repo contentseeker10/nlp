@@ -9,6 +9,7 @@
 #include <expected>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -42,6 +43,30 @@ enum class GeometryProperty {
     AngleDiff
 };
 
+enum class ValueDomain {
+    PositiveScalar,
+    OpenAngle180,
+    NonNegativeAngleDiff
+};
+
+struct PropertyDescriptor final {
+    GeometryProperty property{};
+    std::string_view name_uk;
+    std::string_view unit;
+    ValueDomain domain{ValueDomain::PositiveScalar};
+    std::string_view primary_lemma{};
+    std::string_view required_modifier{};
+};
+
+struct FigureDescriptor final {
+    FigureKind kind{};
+    std::string_view name_uk;
+    std::string_view trigger_lemma{};
+};
+
+[[nodiscard]] std::span<const PropertyDescriptor> property_descriptors() noexcept;
+[[nodiscard]] const PropertyDescriptor& describe_property(GeometryProperty prop) noexcept;
+[[nodiscard]] std::span<const FigureDescriptor> figure_descriptors() noexcept;
 [[nodiscard]] std::string_view property_name_uk(GeometryProperty prop) noexcept;
 [[nodiscard]] std::string_view property_unit(GeometryProperty prop) noexcept;
 [[nodiscard]] std::string_view figure_name_uk(FigureKind kind) noexcept;
