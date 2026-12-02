@@ -7,7 +7,7 @@
 #include "preprocessor.hpp"
 
 #include <uni_algo/norm.h>
-#include <uni_algo/conv.h>
+#include <uni_algo/ranges_conv.h>
 #include <uni_algo/prop.h>
 
 #include <array>
@@ -51,9 +51,7 @@ namespace
         {"\u201C", "\""},
         {"\u201D", "\""},
         {"\u00B0", " градусів "},
-        {"\u00BA", " градусів "},
-        {"\u00A0", " "},
-        {"\u202F", " "}
+        {"\u00BA", " градусів "}
     });
 } // namespace
 
@@ -68,6 +66,26 @@ Preprocessor::ProcessedTextBuilder& Preprocessor::ProcessedTextBuilder::normaliz
 }
 
 Preprocessor::ProcessedTextBuilder& Preprocessor::ProcessedTextBuilder::clear_whitespaces() {
+    std::string out;
+    out.reserve(_input.size());
+    bool prev_space{true};
+
+    auto view = una::views::utf8(_input);
+    for (auto it = view.begin(); it != view.end(); ++it) {
+        if (una::codepoint::is_whitespace(*it)) {
+            if (!prev_space) {
+                out.push_back(U' ');
+                prev_space = true;
+            }
+        } else {
+            out.append(it.begin(), it.end());
+            prev_space = false;
+        }
+    }
+    if (!out.empty() && out.back() == U' ') {
+        out.pop_back();
+    }
+    _input = std::move(out);
     return *this;
 }
 
