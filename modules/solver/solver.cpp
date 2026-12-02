@@ -5,3 +5,803 @@
 */
 
 #include "solver.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <numbers>
+#include <utility>
+
+namespace
+{
+    constexpr double kEps = 1e-6;
+    constexpr double kConsistencyRelTol = 1e-3;
+    constexpr double kDegToRad = std::numbers::pi / 180.0;
+    constexpr double kRadToDeg = 180.0 / std::numbers::pi;
+
+    [[nodiscard]] constexpr double to_rad(double deg) noexcept {
+        return deg * kDegToRad;
+    }
+
+    [[nodiscard]] constexpr double to_deg(double rad) noexcept {
+        return rad * kRadToDeg;
+    }
+
+    [[nodiscard]] bool approx_equal(double a, double b) noexcept {
+        const double scale = std::max(1.0, std::max(std::abs(a), std::abs(b)));
+        return std::abs(a - b) <= kConsistencyRelTol * scale;
+    }
+
+    [[nodiscard]] bool is_angle_property(GeometryProperty prop) noexcept {
+        return prop == GeometryProperty::AcuteAngle
+            || prop == GeometryProperty::ObtuseAngle
+            || prop == GeometryProperty::DiagSideAcuteAngle
+            || prop == GeometryProperty::DiagSideObtuseAngle;
+    }
+
+    [[nodiscard]] std::expected<void, std::string> validate_fact(const Fact& fact) {
+        if (!std::isfinite(fact.value)) {
+            return std::unexpected(std::format(
+                "Некоректне числове значення для властивості '{}'",
+                property_name_uk(fact.property)));
+        }
+        if (fact.property == GeometryProperty::AngleDiff) {
+            if (fact.value < 0.0 || fact.value >= 180.0) {
+                return std::unexpected(std::format(
+                    "Різниця кутів ({}) повинна бути в межах [0; 180)", fact.value));
+            }
+            return {};
+        }
+        if (is_angle_property(fact.property)) {
+            if (fact.value <= 0.0 || fact.value >= 180.0) {
+                return std::unexpected(std::format(
+                    "Значення кута '{}' ({}) повинно бути в межах (0; 180)",
+                    property_name_uk(fact.property), fact.value));
+            }
+            return {};
+        }
+        if (fact.value <= 0.0) {
+            return std::unexpected(std::format(
+                "Величина '{}' ({}) повинна бути додатною",
+                property_name_uk(fact.property), fact.value));
+        }
+        return {};
+    }
+
+    [[nodiscard]] std::string format_step_value(double v) {
+        if (std::abs(v - std::round(v)) < 1e-6) {
+            return std::format("{:.0f}", std::round(v));
+        }
+        return std::format("{:.4g}", v);
+    }
+
+    [[nodiscard]] std::vector<InferenceRule> build_parallelogram_rules() {
+        std::vector<InferenceRule> rules;
+
+        rules.push_back({
+            "Сума сусідніх кутів паралелограма = 180°",
+            {GeometryProperty::AcuteAngle},
+            GeometryProperty::ObtuseAngle,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double a = m.at(GeometryProperty::AcuteAngle);
+                if (a <= 0.0 || a > 90.0 + kEps) return std::nullopt;
+                return 180.0 - a;
+            }
+        });
+
+        rules.push_back({
+            "Сума сусідніх кутів паралелограма = 180°",
+            {GeometryProperty::ObtuseAngle},
+            GeometryProperty::AcuteAngle,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double b = m.at(GeometryProperty::ObtuseAngle);
+                if (b < 90.0 - kEps || b >= 180.0) return std::nullopt;
+                return 180.0 - b;
+            }
+        });
+
+        rules.push_back({
+            "Відношення кутів: α = 180° / (1 + r)",
+            {GeometryProperty::AngleRatio},
+            GeometryProperty::AcuteAngle,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double r = m.at(GeometryProperty::AngleRatio);
+                if (r < 1.0 - kEps) return std::nullopt;
+                return 180.0 / (1.0 + r);
+            }
+        });
+
+        rules.push_back({
+            "Різниця кутів: α = (180° - Δ) / 2",
+            {GeometryProperty::AngleDiff},
+            GeometryProperty::AcuteAngle,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double diff = m.at(GeometryProperty::AngleDiff);
+                if (diff < 0.0 || diff >= 180.0) return std::nullopt;
+                return (180.0 - diff) * 0.5;
+            }
+        });
+
+        rules.push_back({
+            "S = a * h",
+            {GeometryProperty::Side, GeometryProperty::Height},
+            GeometryProperty::Area,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::Side) * m.at(GeometryProperty::Height);
+            }
+        });
+
+        rules.push_back({
+            "h = S / a",
+            {GeometryProperty::Area, GeometryProperty::Side},
+            GeometryProperty::Height,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::Area) / m.at(GeometryProperty::Side);
+            }
+        });
+
+        rules.push_back({
+            "a = S / h",
+            {GeometryProperty::Area, GeometryProperty::Height},
+            GeometryProperty::Side,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::Area) / m.at(GeometryProperty::Height);
+            }
+        });
+
+        rules.push_back({
+            "h = a * sin(α)",
+            {GeometryProperty::Side, GeometryProperty::AcuteAngle},
+            GeometryProperty::Height,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double a = m.at(GeometryProperty::Side);
+                const double alpha = m.at(GeometryProperty::AcuteAngle);
+                return a * std::sin(to_rad(alpha));
+            }
+        });
+
+        rules.push_back({
+            "S = a² * sin(α)",
+            {GeometryProperty::Side, GeometryProperty::AcuteAngle},
+            GeometryProperty::Area,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double a = m.at(GeometryProperty::Side);
+                const double alpha = m.at(GeometryProperty::AcuteAngle);
+                return a * a * std::sin(to_rad(alpha));
+            }
+        });
+
+        rules.push_back({
+            "a = h / sin(α)",
+            {GeometryProperty::Height, GeometryProperty::AcuteAngle},
+            GeometryProperty::Side,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double s = std::sin(to_rad(m.at(GeometryProperty::AcuteAngle)));
+                if (s <= kEps) return std::nullopt;
+                return m.at(GeometryProperty::Height) / s;
+            }
+        });
+
+        rules.push_back({
+            "α = arcsin(h / a)",
+            {GeometryProperty::Height, GeometryProperty::Side},
+            GeometryProperty::AcuteAngle,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double ratio = m.at(GeometryProperty::Height) / m.at(GeometryProperty::Side);
+                if (ratio <= 0.0 || ratio > 1.0 + kEps) return std::nullopt;
+                return to_deg(std::asin(std::clamp(ratio, 0.0, 1.0)));
+            }
+        });
+
+        rules.push_back({
+            "α = arcsin(S / a²)",
+            {GeometryProperty::Area, GeometryProperty::Side},
+            GeometryProperty::AcuteAngle,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double a = m.at(GeometryProperty::Side);
+                const double ratio = m.at(GeometryProperty::Area) / (a * a);
+                if (ratio <= 0.0 || ratio > 1.0 + kEps) return std::nullopt;
+                return to_deg(std::asin(std::clamp(ratio, 0.0, 1.0)));
+            }
+        });
+
+        rules.push_back({
+            "a = sqrt(S / sin(α))",
+            {GeometryProperty::Area, GeometryProperty::AcuteAngle},
+            GeometryProperty::Side,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double s = std::sin(to_rad(m.at(GeometryProperty::AcuteAngle)));
+                if (s <= kEps) return std::nullopt;
+                return std::sqrt(m.at(GeometryProperty::Area) / s);
+            }
+        });
+
+        return rules;
+    }
+
+    [[nodiscard]] std::vector<InferenceRule> build_rhombus_rules() {
+        std::vector<InferenceRule> rules;
+
+        rules.push_back({
+            "P = 4 * a",
+            {GeometryProperty::Side},
+            GeometryProperty::Perimeter,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return 4.0 * m.at(GeometryProperty::Side);
+            }
+        });
+
+        rules.push_back({
+            "Середня лінія ромба m = a",
+            {GeometryProperty::Side},
+            GeometryProperty::Midline,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::Side);
+            }
+        });
+
+        rules.push_back({
+            "a = P / 4",
+            {GeometryProperty::Perimeter},
+            GeometryProperty::Side,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::Perimeter) * 0.25;
+            }
+        });
+
+        rules.push_back({
+            "a = m (середня лінія ромба)",
+            {GeometryProperty::Midline},
+            GeometryProperty::Side,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::Midline);
+            }
+        });
+
+        rules.push_back({
+            "r = h / 2",
+            {GeometryProperty::Height},
+            GeometryProperty::Inradius,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::Height) * 0.5;
+            }
+        });
+
+        rules.push_back({
+            "d_впис = h",
+            {GeometryProperty::Height},
+            GeometryProperty::Indiameter,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::Height);
+            }
+        });
+
+        rules.push_back({
+            "h = 2 * r",
+            {GeometryProperty::Inradius},
+            GeometryProperty::Height,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return 2.0 * m.at(GeometryProperty::Inradius);
+            }
+        });
+
+        rules.push_back({
+            "d_впис = 2 * r",
+            {GeometryProperty::Inradius},
+            GeometryProperty::Indiameter,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return 2.0 * m.at(GeometryProperty::Inradius);
+            }
+        });
+
+        rules.push_back({
+            "r = d_впис / 2",
+            {GeometryProperty::Indiameter},
+            GeometryProperty::Inradius,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::Indiameter) * 0.5;
+            }
+        });
+
+        rules.push_back({
+            "h = d_впис",
+            {GeometryProperty::Indiameter},
+            GeometryProperty::Height,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::Indiameter);
+            }
+        });
+
+        rules.push_back({
+            "Діагональ ромба є бісектрисою кута: α = 2 * ∠_бісектр",
+            {GeometryProperty::DiagSideAcuteAngle},
+            GeometryProperty::AcuteAngle,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double half = m.at(GeometryProperty::DiagSideAcuteAngle);
+                if (half <= 0.0 || half > 45.0 + kEps) return std::nullopt;
+                return 2.0 * half;
+            }
+        });
+
+        rules.push_back({
+            "Діагональ ромба є бісектрисою тупого кута: β = 2 * ∠_бісектр",
+            {GeometryProperty::DiagSideObtuseAngle},
+            GeometryProperty::ObtuseAngle,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double half = m.at(GeometryProperty::DiagSideObtuseAngle);
+                if (half < 45.0 - kEps || half >= 90.0) return std::nullopt;
+                return 2.0 * half;
+            }
+        });
+
+        rules.push_back({
+            "Кут між діагоналлю і стороною = α / 2",
+            {GeometryProperty::AcuteAngle},
+            GeometryProperty::DiagSideAcuteAngle,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::AcuteAngle) * 0.5;
+            }
+        });
+
+        rules.push_back({
+            "Кут між діагоналлю і стороною (біля тупого кута) = β / 2",
+            {GeometryProperty::ObtuseAngle},
+            GeometryProperty::DiagSideObtuseAngle,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::ObtuseAngle) * 0.5;
+            }
+        });
+
+        rules.push_back({
+            "S = (d₁ * d₂) / 2",
+            {GeometryProperty::DiagLong, GeometryProperty::DiagShort},
+            GeometryProperty::Area,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return 0.5 * m.at(GeometryProperty::DiagLong) * m.at(GeometryProperty::DiagShort);
+            }
+        });
+
+        rules.push_back({
+            "a = sqrt((d₁/2)² + (d₂/2)²)",
+            {GeometryProperty::DiagLong, GeometryProperty::DiagShort},
+            GeometryProperty::Side,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return std::hypot(
+                    m.at(GeometryProperty::DiagLong) * 0.5,
+                    m.at(GeometryProperty::DiagShort) * 0.5);
+            }
+        });
+
+        rules.push_back({
+            "α = 2 * arctan(d₂ / d₁)",
+            {GeometryProperty::DiagLong, GeometryProperty::DiagShort},
+            GeometryProperty::AcuteAngle,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double d_long = m.at(GeometryProperty::DiagLong);
+                const double d_short = m.at(GeometryProperty::DiagShort);
+                if (d_short > d_long + kEps) return std::nullopt;
+                return 2.0 * to_deg(std::atan2(d_short, d_long));
+            }
+        });
+
+        rules.push_back({
+            "d₂ = 2 * S / d₁",
+            {GeometryProperty::Area, GeometryProperty::DiagLong},
+            GeometryProperty::DiagShort,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return 2.0 * m.at(GeometryProperty::Area) / m.at(GeometryProperty::DiagLong);
+            }
+        });
+
+        rules.push_back({
+            "d₁ = 2 * S / d₂",
+            {GeometryProperty::Area, GeometryProperty::DiagShort},
+            GeometryProperty::DiagLong,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return 2.0 * m.at(GeometryProperty::Area) / m.at(GeometryProperty::DiagShort);
+            }
+        });
+
+        rules.push_back({
+            "d₂ = sqrt(4a² - d₁²)",
+            {GeometryProperty::Side, GeometryProperty::DiagLong},
+            GeometryProperty::DiagShort,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double a = m.at(GeometryProperty::Side);
+                const double d1 = m.at(GeometryProperty::DiagLong);
+                const double diff = 4.0 * a * a - d1 * d1;
+                if (diff <= kEps) return std::nullopt;
+                return std::sqrt(diff);
+            }
+        });
+
+        rules.push_back({
+            "d₁ = sqrt(4a² - d₂²)",
+            {GeometryProperty::Side, GeometryProperty::DiagShort},
+            GeometryProperty::DiagLong,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double a = m.at(GeometryProperty::Side);
+                const double d2 = m.at(GeometryProperty::DiagShort);
+                const double diff = 4.0 * a * a - d2 * d2;
+                if (diff <= kEps) return std::nullopt;
+                return std::sqrt(diff);
+            }
+        });
+
+        rules.push_back({
+            "d₂ = 2 * a * sin(α / 2)",
+            {GeometryProperty::Side, GeometryProperty::AcuteAngle},
+            GeometryProperty::DiagShort,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return 2.0 * m.at(GeometryProperty::Side)
+                     * std::sin(to_rad(m.at(GeometryProperty::AcuteAngle) * 0.5));
+            }
+        });
+
+        rules.push_back({
+            "d₁ = 2 * a * cos(α / 2)",
+            {GeometryProperty::Side, GeometryProperty::AcuteAngle},
+            GeometryProperty::DiagLong,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return 2.0 * m.at(GeometryProperty::Side)
+                     * std::cos(to_rad(m.at(GeometryProperty::AcuteAngle) * 0.5));
+            }
+        });
+
+        rules.push_back({
+            "a = d₂ / (2 * sin(α / 2))",
+            {GeometryProperty::DiagShort, GeometryProperty::AcuteAngle},
+            GeometryProperty::Side,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double s = std::sin(to_rad(m.at(GeometryProperty::AcuteAngle) * 0.5));
+                if (s <= kEps) return std::nullopt;
+                return m.at(GeometryProperty::DiagShort) / (2.0 * s);
+            }
+        });
+
+        rules.push_back({
+            "a = d₁ / (2 * cos(α / 2))",
+            {GeometryProperty::DiagLong, GeometryProperty::AcuteAngle},
+            GeometryProperty::Side,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double c = std::cos(to_rad(m.at(GeometryProperty::AcuteAngle) * 0.5));
+                if (c <= kEps) return std::nullopt;
+                return m.at(GeometryProperty::DiagLong) / (2.0 * c);
+            }
+        });
+
+        rules.push_back({
+            "d_інша = sqrt(4a² - d_відома²)",
+            {GeometryProperty::Side, GeometryProperty::DiagKnown},
+            GeometryProperty::DiagOther,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double a = m.at(GeometryProperty::Side);
+                const double d = m.at(GeometryProperty::DiagKnown);
+                const double diff = 4.0 * a * a - d * d;
+                if (diff <= kEps) return std::nullopt;
+                return std::sqrt(diff);
+            }
+        });
+
+        rules.push_back({
+            "d_інша = 2 * S / d_відома",
+            {GeometryProperty::Area, GeometryProperty::DiagKnown},
+            GeometryProperty::DiagOther,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return 2.0 * m.at(GeometryProperty::Area) / m.at(GeometryProperty::DiagKnown);
+            }
+        });
+
+        rules.push_back({
+            "Більша діагональ = max(d_відома, d_інша)",
+            {GeometryProperty::DiagKnown, GeometryProperty::DiagOther},
+            GeometryProperty::DiagLong,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return std::max(m.at(GeometryProperty::DiagKnown), m.at(GeometryProperty::DiagOther));
+            }
+        });
+
+        rules.push_back({
+            "Менша діагональ = min(d_відома, d_інша)",
+            {GeometryProperty::DiagKnown, GeometryProperty::DiagOther},
+            GeometryProperty::DiagShort,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return std::min(m.at(GeometryProperty::DiagKnown), m.at(GeometryProperty::DiagOther));
+            }
+        });
+
+        rules.push_back({
+            "d₂ = 2a / sqrt(1 + r²) для відношення діагоналей r = d₁/d₂",
+            {GeometryProperty::DiagRatio, GeometryProperty::Side},
+            GeometryProperty::DiagShort,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double r = m.at(GeometryProperty::DiagRatio);
+                if (r < 1.0 - kEps) return std::nullopt;
+                return 2.0 * m.at(GeometryProperty::Side) / std::hypot(1.0, r);
+            }
+        });
+
+        rules.push_back({
+            "d₂ = sqrt(2S / r) для відношення діагоналей r = d₁/d₂",
+            {GeometryProperty::DiagRatio, GeometryProperty::Area},
+            GeometryProperty::DiagShort,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double r = m.at(GeometryProperty::DiagRatio);
+                if (r < 1.0 - kEps) return std::nullopt;
+                return std::sqrt(2.0 * m.at(GeometryProperty::Area) / r);
+            }
+        });
+
+        rules.push_back({
+            "d₁ = r * d₂",
+            {GeometryProperty::DiagRatio, GeometryProperty::DiagShort},
+            GeometryProperty::DiagLong,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::DiagRatio) * m.at(GeometryProperty::DiagShort);
+            }
+        });
+
+        rules.push_back({
+            "d₂ = d₁ / r",
+            {GeometryProperty::DiagRatio, GeometryProperty::DiagLong},
+            GeometryProperty::DiagShort,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::DiagLong) / m.at(GeometryProperty::DiagRatio);
+            }
+        });
+
+        return rules;
+    }
+
+    [[nodiscard]] std::vector<InferenceRule> build_square_rules() {
+        return {
+            InferenceRule{
+                "Аксіома квадрата: усі кути прямі (α = 90°)",
+                {},
+                GeometryProperty::AcuteAngle,
+                [](const PropertyMap&) -> std::optional<double> {
+                    return 90.0;
+                }
+            }
+        };
+    }
+
+    [[nodiscard]] bool all_inputs_present(const PropertyMap& map,
+                                          const std::vector<GeometryProperty>& inputs) noexcept {
+        return std::ranges::all_of(inputs, [&map](GeometryProperty key) {
+            return map.contains(key);
+        });
+    }
+
+    [[nodiscard]] std::expected<void, std::string> check_invariants(const PropertyMap& map) {
+        if (auto h_it = map.find(GeometryProperty::Height), s_it = map.find(GeometryProperty::Side);
+            h_it != map.end() && s_it != map.end()) {
+            if (h_it->second > s_it->second + 1e-4) {
+                return std::unexpected(std::format(
+                    "Порушено геометричний інваріант: висота ({}) більша за сторону ({})",
+                    format_step_value(h_it->second), format_step_value(s_it->second)));
+            }
+        }
+        if (auto ds = map.find(GeometryProperty::DiagShort), dl = map.find(GeometryProperty::DiagLong);
+            ds != map.end() && dl != map.end()) {
+            if (ds->second > dl->second + 1e-4) {
+                return std::unexpected(std::format(
+                    "Порушено геометричний інваріант: менша діагональ ({}) більша за більшу ({})",
+                    format_step_value(ds->second), format_step_value(dl->second)));
+            }
+        }
+        return {};
+    }
+} // namespace
+
+std::string_view property_name_uk(GeometryProperty prop) noexcept {
+    switch (prop) {
+        case GeometryProperty::Side:                return "сторона";
+        case GeometryProperty::Perimeter:           return "периметр";
+        case GeometryProperty::Area:                return "площа";
+        case GeometryProperty::AcuteAngle:          return "гострий кут";
+        case GeometryProperty::ObtuseAngle:         return "тупий кут";
+        case GeometryProperty::DiagLong:            return "більша діагональ";
+        case GeometryProperty::DiagShort:           return "менша діагональ";
+        case GeometryProperty::DiagKnown:           return "діагональ";
+        case GeometryProperty::DiagOther:           return "друга діагональ";
+        case GeometryProperty::Height:              return "висота";
+        case GeometryProperty::Inradius:            return "радіус вписаного кола";
+        case GeometryProperty::Indiameter:          return "діаметр вписаного кола";
+        case GeometryProperty::Midline:             return "середня лінія";
+        case GeometryProperty::DiagSideAcuteAngle:  return "кут між діагоналлю і стороною";
+        case GeometryProperty::DiagSideObtuseAngle: return "кут між діагоналлю і стороною (тупий)";
+        case GeometryProperty::DiagRatio:           return "відношення діагоналей";
+        case GeometryProperty::AngleRatio:          return "відношення кутів";
+        case GeometryProperty::AngleDiff:           return "різниця кутів";
+    }
+    return "невідома величина";
+}
+
+std::string_view property_unit(GeometryProperty prop) noexcept {
+    switch (prop) {
+        case GeometryProperty::Side:
+        case GeometryProperty::Perimeter:
+        case GeometryProperty::DiagLong:
+        case GeometryProperty::DiagShort:
+        case GeometryProperty::DiagKnown:
+        case GeometryProperty::DiagOther:
+        case GeometryProperty::Height:
+        case GeometryProperty::Inradius:
+        case GeometryProperty::Indiameter:
+        case GeometryProperty::Midline:
+            return "см";
+        case GeometryProperty::Area:
+            return "см²";
+        case GeometryProperty::AcuteAngle:
+        case GeometryProperty::ObtuseAngle:
+        case GeometryProperty::DiagSideAcuteAngle:
+        case GeometryProperty::DiagSideObtuseAngle:
+        case GeometryProperty::AngleDiff:
+            return "°";
+        case GeometryProperty::DiagRatio:
+        case GeometryProperty::AngleRatio:
+            return "";
+    }
+    return "";
+}
+
+std::string_view figure_name_uk(FigureKind kind) noexcept {
+    switch (kind) {
+        case FigureKind::PlanarFigure:  return "Планіметрична фігура";
+        case FigureKind::Parallelogram: return "Паралелограм";
+        case FigureKind::Rhombus:       return "Ромб";
+        case FigureKind::Square:        return "Квадрат";
+    }
+    return "Фігура";
+}
+
+PlanimetryOntology::PlanimetryOntology() {
+    _concepts.push_back(ConceptNode{
+        FigureKind::PlanarFigure,
+        "PlanarFigure",
+        std::nullopt,
+        {}
+    });
+    _concepts.push_back(ConceptNode{
+        FigureKind::Parallelogram,
+        "Parallelogram",
+        FigureKind::PlanarFigure,
+        build_parallelogram_rules()
+    });
+    _concepts.push_back(ConceptNode{
+        FigureKind::Rhombus,
+        "Rhombus",
+        FigureKind::Parallelogram,
+        build_rhombus_rules()
+    });
+    _concepts.push_back(ConceptNode{
+        FigureKind::Square,
+        "Square",
+        FigureKind::Rhombus,
+        build_square_rules()
+    });
+}
+
+const ConceptNode* PlanimetryOntology::find_concept(FigureKind kind) const noexcept {
+    for (const auto& node : _concepts) {
+        if (node.kind == kind) {
+            return &node;
+        }
+    }
+    return nullptr;
+}
+
+std::vector<InferenceRule> PlanimetryOntology::collect_rules_for(FigureKind kind) const {
+    std::vector<const ConceptNode*> chain;
+    std::optional<FigureKind> current = kind;
+    while (current.has_value()) {
+        const ConceptNode* node = find_concept(*current);
+        if (node == nullptr) {
+            break;
+        }
+        chain.push_back(node);
+        current = node->parent;
+    }
+
+    std::vector<InferenceRule> combined;
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        combined.insert(combined.end(), (*it)->rules.begin(), (*it)->rules.end());
+    }
+    return combined;
+}
+
+std::expected<Solution, std::string>
+Solver::solve(const ExtractedProblem& problem, QueryTarget target) const {
+    if (problem.facts.empty() && problem.figure != FigureKind::Square) {
+        return std::unexpected(std::string("Не знайдено жодної числової умови задачі"));
+    }
+
+    PropertyMap knowledge;
+    std::vector<std::string> steps;
+
+    for (const auto& fact : problem.facts) {
+        if (auto valid = validate_fact(fact); !valid) {
+            return std::unexpected(valid.error());
+        }
+        if (auto it = knowledge.find(fact.property); it != knowledge.end()) {
+            if (!approx_equal(it->second, fact.value)) {
+                return std::unexpected(std::format(
+                    "Суперечливі початкові дані для '{}': {} та {}",
+                    property_name_uk(fact.property),
+                    format_step_value(it->second),
+                    format_step_value(fact.value)));
+            }
+            continue;
+        }
+        knowledge.emplace(fact.property, fact.value);
+        steps.push_back(std::format(
+            "Дано: {} = {}{}",
+            property_name_uk(fact.property),
+            format_step_value(fact.value),
+            property_unit(fact.property).empty()
+                ? ""
+                : std::format(" {}", property_unit(fact.property))));
+    }
+
+    const auto rules = _ontology.collect_rules_for(problem.figure);
+    bool progressed = true;
+    int iteration_guard = 0;
+
+    while (progressed && iteration_guard < 32) {
+        progressed = false;
+        ++iteration_guard;
+
+        for (const auto& rule : rules) {
+            if (!all_inputs_present(knowledge, rule.inputs)) {
+                continue;
+            }
+            const auto candidate = rule.compute(knowledge);
+            if (!candidate.has_value() || !std::isfinite(*candidate)) {
+                continue;
+            }
+            if (rule.output != GeometryProperty::AngleDiff && *candidate <= kEps) {
+                continue;
+            }
+
+            if (auto it = knowledge.find(rule.output); it != knowledge.end()) {
+                if (!approx_equal(it->second, *candidate)) {
+                    return std::unexpected(std::format(
+                        "Суперечливі умови задачі: для '{}' отримано {} та {}",
+                        property_name_uk(rule.output),
+                        format_step_value(it->second),
+                        format_step_value(*candidate)));
+                }
+                continue;
+            }
+
+            knowledge.emplace(rule.output, *candidate);
+            steps.push_back(std::format(
+                "{} -> {} = {}{}",
+                rule.description,
+                property_name_uk(rule.output),
+                format_step_value(*candidate),
+                property_unit(rule.output).empty()
+                    ? ""
+                    : std::format(" {}", property_unit(rule.output))));
+            progressed = true;
+        }
+    }
+
+    if (auto inv = check_invariants(knowledge); !inv) {
+        return std::unexpected(inv.error());
+    }
+
+    const auto target_it = knowledge.find(target.property);
+    if (target_it == knowledge.end()) {
+        return std::unexpected(std::format(
+            "Недостатньо даних для знаходження величини '{}'",
+            property_name_uk(target.property)));
+    }
+
+    return Solution{
+        .value = target_it->second,
+        .unit = std::string(property_unit(target.property)),
+        .steps = std::move(steps)
+    };
+}
