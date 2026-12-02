@@ -45,6 +45,8 @@ target_link_libraries(nlp_modules PRIVATE
     nlp_core
 )
 
+target_compile_options(nlp_modules PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W4>)
+
 add_executable(nlp main/main.cpp)
 target_link_libraries(nlp PRIVATE
     nlp_core
