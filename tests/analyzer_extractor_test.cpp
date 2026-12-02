@@ -55,13 +55,30 @@ TEST(AnalyzerExtractorTest, ParsesConlluAndSkipsMultiwordIds) {
     const std::string conllu_with_mwt =
         "# text = Тест.\n"
         "1-2\tусі\t_\t_\t_\t_\t_\t_\t_\t_\n"
-        "1\tПериметр\tпериметр\tNOUN\t_\t_\t0\troot\t_\t_\n"
+        "1\tПериметр\tПериметр\tNOUN\t_\t_\t0\troot\t_\t_\n"
         "2\t.\t.\tPUNCT\t_\t_\t1\tpunct\t_\t_\n";
 
     const auto doc = parse_conllu(conllu_with_mwt);
     ASSERT_TRUE(doc.has_value()) << doc.error();
     ASSERT_EQ(doc->sentences.size(), 1u);
-    EXPECT_EQ(doc->sentences[0].tokens.size(), 2u);
+    ASSERT_EQ(doc->sentences[0].tokens.size(), 2u);
+    EXPECT_EQ(doc->sentences[0].tokens[0].form, "Периметр");
+    EXPECT_EQ(doc->sentences[0].tokens[0].form_lower, "периметр");
+    EXPECT_EQ(doc->sentences[0].tokens[0].lemma, "периметр");
+}
+
+TEST(AnalyzerExtractorTest, ParseConlluNormalizesLemmasAndMergesSplitDecimals) {
+    const auto doc = parse_conllu(kSampleConllu);
+    ASSERT_TRUE(doc.has_value()) << doc.error();
+    ASSERT_EQ(doc->sentences.size(), 2u);
+
+    const auto* merged_num = doc->sentences[0].find_by_id(5);
+    ASSERT_NE(merged_num, nullptr);
+    EXPECT_EQ(merged_num->form, "8.5");
+    EXPECT_EQ(merged_num->lemma, "8.5");
+    EXPECT_EQ(merged_num->head, 8);
+    EXPECT_EQ(doc->sentences[0].find_by_id(6), nullptr);
+    EXPECT_EQ(doc->sentences[0].find_by_id(7), nullptr);
 }
 
 TEST(AnalyzerExtractorTest, AnalyzesQueryAndExtractsDecimalAndEllipticalFacts) {

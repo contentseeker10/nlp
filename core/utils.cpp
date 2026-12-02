@@ -7,7 +7,9 @@
 #include "utils.hpp"
 
 #include <OpenXLSX/OpenXLSX.hpp>
+#include <uni_algo/case.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -237,4 +239,23 @@ std::string format_number(double value) {
         formatted.pop_back();
     }
     return formatted;
+}
+
+bool is_ascii_digits(std::string_view sv) noexcept {
+    return !sv.empty() && std::ranges::all_of(sv, is_ascii_digit);
+}
+
+std::string to_lower_utf8(std::string_view sv) {
+    return una::cases::to_lowercase_utf8(sv);
+}
+
+std::optional<double> parse_double(std::string_view sv) noexcept {
+    double value{};
+    const auto* begin = sv.data();
+    const auto* end = sv.data() + sv.size();
+    const auto [ptr, ec] = std::from_chars(begin, end, value);
+    if (ec != std::errc{} || ptr != end) {
+        return std::nullopt;
+    }
+    return value;
 }

@@ -6,10 +6,9 @@
 
 #include "extractor.hpp"
 
-#include <uni_algo/case.h>
+#include "core/utils.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -19,27 +18,6 @@
 
 namespace
 {
-    [[nodiscard]] std::string to_lower_utf8(std::string_view sv) {
-        return una::cases::to_lowercase_utf8(sv);
-    }
-
-    [[nodiscard]] bool is_ascii_digits(std::string_view sv) noexcept {
-        return !sv.empty() && std::ranges::all_of(sv, [](char c) {
-            return c >= '0' && c <= '9';
-        });
-    }
-
-    [[nodiscard]] std::optional<double> parse_double(std::string_view sv) noexcept {
-        double value{};
-        const auto* begin = sv.data();
-        const auto* end = sv.data() + sv.size();
-        const auto [ptr, ec] = std::from_chars(begin, end, value);
-        if (ec != std::errc{} || ptr != end) {
-            return std::nullopt;
-        }
-        return value;
-    }
-
     struct UnitInfo final {
         double scale{1.0};
         bool is_angle{false};
@@ -64,22 +42,6 @@ namespace
         return std::nullopt;
     }
 
-    [[nodiscard]] bool is_diagonal_lemma(std::string_view lemma) noexcept {
-        return lemma == "діагональ" || lemma == "діагонал";
-    }
-
-    [[nodiscard]] bool is_geometric_noun_lemma(std::string_view lemma) noexcept {
-        return lemma == "сторона"
-            || lemma == "периметр"
-            || lemma == "площа"
-            || lemma == "висота"
-            || lemma == "лінія"
-            || lemma == "радіус"
-            || lemma == "діаметр"
-            || is_diagonal_lemma(lemma)
-            || lemma == "кут";
-    }
-
     [[nodiscard]] bool is_placeholder_pronoun(std::string_view lemma) noexcept {
         return lemma == "один"
             || lemma == "перший"
@@ -88,31 +50,9 @@ namespace
             || lemma == "кожний";
     }
 
-    [[nodiscard]] bool sentence_contains_lemma(const ConlluSentence& sent, std::string_view target) {
+    [[nodiscard]] bool sentence_contains_diag(const ConlluSentence& sent) noexcept {
         for (const auto& tok : sent.tokens) {
-            if (to_lower_utf8(tok.lemma) == target) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    [[nodiscard]] bool sentence_contains_diag(const ConlluSentence& sent) {
-        for (const auto& tok : sent.tokens) {
-            if (is_diagonal_lemma(to_lower_utf8(tok.lemma))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    [[nodiscard]] bool has_modifier(const ConlluSentence& sent,
-                                    int noun_id,
-                                    std::string_view m1,
-                                    std::string_view m2 = {}) {
-        for (const auto* child : sent.children_of(noun_id)) {
-            const auto lemma = to_lower_utf8(child->lemma);
-            if (lemma == m1 || (!m2.empty() && lemma == m2)) {
+            if (is_diagonal_lemma(tok.lemma)) {
                 return true;
             }
         }
@@ -120,14 +60,12 @@ namespace
     }
 
     struct NumberSpan final {
-        std::size_t first_idx{};
-        std::size_t last_idx{};
+        std::size_t idx{};
         int anchor_id{};
         double raw_value{};
         double normalized_value{};
         std::optional<int> unit_id{};
         bool is_angle{false};
-        bool is_area{false};
         bool consumed{false};
     };
 
@@ -136,54 +74,30 @@ namespace
         double second{};
     };
 
-    [[nodiscard]] std::vector<NumberSpan> scan_numbers(const ConlluSentence& sent,
-                                                       std::vector<bool>& token_consumed) {
+    [[nodiscard]] std::vector<NumberSpan> scan_numbers(const ConlluSentence& sent) {
         std::vector<NumberSpan> numbers;
         const auto n = sent.tokens.size();
 
         for (std::size_t i = 0; i < n; ++i) {
-            if (token_consumed[i]) continue;
             const auto& tok = sent.tokens[i];
             if (tok.upos != "NUM" && !is_ascii_digits(tok.form)) continue;
 
-            std::optional<double> val;
-            std::size_t last_idx = i;
-
-            // Reconstruct decimal numbers split by UDPipe into NUM + '.' + NUM.
-            if (i + 2 < n && sent.tokens[i + 1].form == "." && is_ascii_digits(sent.tokens[i + 2].form)
-                && is_ascii_digits(tok.form)) {
-                const std::string joined = tok.form + "." + sent.tokens[i + 2].form;
-                val = parse_double(joined);
-                if (val.has_value()) {
-                    last_idx = i + 2;
-                    token_consumed[i + 1] = true;
-                    token_consumed[i + 2] = true;
-                }
-            } else {
-                std::string normalized = tok.form;
-                std::ranges::replace(normalized, ',', '.');
-                val = parse_double(normalized);
-            }
-
+            const auto val = parse_double(tok.form);
             if (!val.has_value()) continue;
-            token_consumed[i] = true;
 
             NumberSpan span{
-                .first_idx = i,
-                .last_idx = last_idx,
+                .idx = i,
                 .anchor_id = tok.id,
                 .raw_value = *val,
                 .normalized_value = *val
             };
 
-            if (last_idx + 1 < n) {
-                const auto& next = sent.tokens[last_idx + 1];
-                const auto unit = parse_unit_lemma(to_lower_utf8(next.lemma), to_lower_utf8(next.form));
-                if (unit.has_value()) {
+            if (i + 1 < n) {
+                const auto& next = sent.tokens[i + 1];
+                if (const auto unit = parse_unit_lemma(next.lemma, next.form_lower)) {
                     span.unit_id = next.id;
                     span.normalized_value = *val * unit->scale;
                     span.is_angle = unit->is_angle;
-                    span.is_area = unit->is_area;
                     span.anchor_id = next.id;
                 }
             }
@@ -197,8 +111,8 @@ namespace
                                                               std::vector<NumberSpan>& numbers) {
         for (std::size_t a = 0; a + 1 < numbers.size(); ++a) {
             if (numbers[a].consumed || numbers[a + 1].consumed) continue;
-            const std::size_t mid = numbers[a].last_idx + 1;
-            if (mid + 1 == numbers[a + 1].first_idx && sent.tokens[mid].form == ":") {
+            const std::size_t mid = numbers[a].idx + 1;
+            if (mid + 1 == numbers[a + 1].idx && sent.tokens[mid].form == ":") {
                 numbers[a].consumed = true;
                 numbers[a + 1].consumed = true;
                 return RatioSpan{numbers[a].raw_value, numbers[a + 1].raw_value};
@@ -210,22 +124,26 @@ namespace
     [[nodiscard]] std::optional<double> detect_multiplier_word(const ConlluSentence& sent,
                                                                std::vector<NumberSpan>& numbers) {
         for (const auto& tok : sent.tokens) {
-            const auto lemma = to_lower_utf8(tok.lemma);
-            const auto form = to_lower_utf8(tok.form);
-            if (lemma == "вдвічі" || lemma == "удвічі" || form == "вдвічі" || form == "удвічі") return 2.0;
-            if (lemma == "втричі" || lemma == "утрічі" || form == "втричі") return 3.0;
-            if (lemma == "вчетверо" || lemma == "учетверо" || form == "вчетверо") return 4.0;
+            if (tok.lemma == "вдвічі" || tok.lemma == "удвічі"
+                || tok.form_lower == "вдвічі" || tok.form_lower == "удвічі") {
+                return 2.0;
+            }
+            if (tok.lemma == "втричі" || tok.lemma == "утрічі" || tok.form_lower == "втричі") {
+                return 3.0;
+            }
+            if (tok.lemma == "вчетверо" || tok.lemma == "учетверо" || tok.form_lower == "вчетверо") {
+                return 4.0;
+            }
         }
 
         // Pattern: "у/в <NUM> раз(и/ів)"
         for (auto& num : numbers) {
             if (num.consumed || num.unit_id.has_value()) continue;
-            const std::size_t idx = num.first_idx;
-            const bool has_prep = idx > 0
-                && (to_lower_utf8(sent.tokens[idx - 1].lemma) == "у"
-                    || to_lower_utf8(sent.tokens[idx - 1].lemma) == "в");
-            const bool has_raz = num.last_idx + 1 < sent.tokens.size()
-                && to_lower_utf8(sent.tokens[num.last_idx + 1].lemma) == "раз";
+            const std::size_t i = num.idx;
+            const bool has_prep = i > 0
+                && (sent.tokens[i - 1].lemma == "у" || sent.tokens[i - 1].lemma == "в");
+            const bool has_raz = i + 1 < sent.tokens.size()
+                && sent.tokens[i + 1].lemma == "раз";
             if (has_prep && has_raz) {
                 num.consumed = true;
                 return num.raw_value;
@@ -237,13 +155,12 @@ namespace
     [[nodiscard]] const ConlluToken* unwrap_subject(const ConlluSentence& sent,
                                                     const ConlluToken* subj) {
         if (subj == nullptr) return nullptr;
-        const auto lemma = to_lower_utf8(subj->lemma);
-        if (is_geometric_noun_lemma(lemma)) {
+        if (is_geometric_noun_lemma(subj->lemma)) {
             return subj;
         }
-        if (is_placeholder_pronoun(lemma)) {
+        if (is_placeholder_pronoun(subj->lemma)) {
             for (const auto* child : sent.children_of(subj->id)) {
-                if (child->deprel == "nmod" && is_geometric_noun_lemma(to_lower_utf8(child->lemma))) {
+                if (child->deprel == "nmod" && is_geometric_noun_lemma(child->lemma)) {
                     return child;
                 }
             }
@@ -292,51 +209,14 @@ namespace
         }
 
         // 4. Nearest preceding geometric noun in the same sentence before the number.
-        for (std::size_t j = span.first_idx; j > 0; --j) {
+        for (std::size_t j = span.idx; j > 0; --j) {
             const auto& cand = sent.tokens[j - 1];
-            if (is_geometric_noun_lemma(to_lower_utf8(cand.lemma))) {
+            if (is_geometric_noun_lemma(cand.lemma)) {
                 return &cand;
             }
         }
 
         return nullptr;
-    }
-
-    [[nodiscard]] std::optional<GeometryProperty>
-    map_noun_to_property(const ConlluSentence& sent,
-                         const ConlluToken& noun,
-                         const NumberSpan& span) {
-        const auto lemma = to_lower_utf8(noun.lemma);
-
-        if (lemma == "периметр") return GeometryProperty::Perimeter;
-        if (lemma == "площа")    return GeometryProperty::Area;
-        if (lemma == "висота")   return GeometryProperty::Height;
-        if (lemma == "радіус")   return GeometryProperty::Inradius;
-        if (lemma == "діаметр")  return GeometryProperty::Indiameter;
-        if (lemma == "сторона")  return GeometryProperty::Side;
-
-        if (lemma == "лінія") {
-            if (has_modifier(sent, noun.id, "середній")
-                || sentence_contains_lemma(sent, "середній")) {
-                return GeometryProperty::Midline;
-            }
-        }
-
-        if (is_diagonal_lemma(lemma)) {
-            if (has_modifier(sent, noun.id, "більший", "довший")) return GeometryProperty::DiagLong;
-            if (has_modifier(sent, noun.id, "менший", "коротший")) return GeometryProperty::DiagShort;
-            return GeometryProperty::DiagKnown;
-        }
-
-        if (lemma == "кут") {
-            if (has_modifier(sent, noun.id, "гострий", "менший")) return GeometryProperty::AcuteAngle;
-            if (has_modifier(sent, noun.id, "тупий", "більший")) return GeometryProperty::ObtuseAngle;
-            if (span.normalized_value < 90.0) return GeometryProperty::AcuteAngle;
-            if (span.normalized_value > 90.0) return GeometryProperty::ObtuseAngle;
-            return GeometryProperty::AcuteAngle;
-        }
-
-        return std::nullopt;
     }
 
     [[nodiscard]] int root_group_id(const ConlluSentence& sent, const NumberSpan& span) {
@@ -361,7 +241,7 @@ Extractor::extract(const AnalysisResult& analysis) const {
     for (std::size_t s_idx = 0; s_idx < analysis.document.sentences.size(); ++s_idx) {
         const auto& sent = analysis.document.sentences[s_idx];
 
-        if (sentence_contains_lemma(sent, "квадрат")) {
+        if (sent.contains_lemma("квадрат")) {
             problem.figure = FigureKind::Square;
         }
 
@@ -369,20 +249,18 @@ Extractor::extract(const AnalysisResult& analysis) const {
             continue;
         }
 
-        std::vector<bool> token_consumed(sent.tokens.size(), false);
-        auto numbers = scan_numbers(sent, token_consumed);
+        auto numbers = scan_numbers(sent);
 
         const bool has_diag = sentence_contains_diag(sent);
-        const bool has_angle = sentence_contains_lemma(sent, "кут");
-        const bool has_side = sentence_contains_lemma(sent, "сторона");
-        const bool has_comp = sentence_contains_lemma(sent, "більший")
-                           || sentence_contains_lemma(sent, "менший")
-                           || sentence_contains_lemma(sent, "довший")
-                           || sentence_contains_lemma(sent, "коротший");
+        const bool has_angle = sent.contains_lemma("кут");
+        const bool has_side = sent.contains_lemma("сторона");
+        const bool has_comp = sent.contains_lemma("більший")
+                           || sent.contains_lemma("менший")
+                           || sent.contains_lemma("довший")
+                           || sent.contains_lemma("коротший");
 
         // 1. Ratios like "3 : 4"
-        if (sentence_contains_lemma(sent, "відноситися")
-            || sentence_contains_lemma(sent, "відношення")) {
+        if (sent.contains_lemma("відноситися") || sent.contains_lemma("відношення")) {
             if (auto ratio = extract_ratio_span(sent, numbers)) {
                 const double lo = std::min(ratio->first, ratio->second);
                 const double hi = std::max(ratio->first, ratio->second);
@@ -408,11 +286,10 @@ Extractor::extract(const AnalysisResult& analysis) const {
         }
 
         // 3. Additive angle difference ("на 40 градусів більший за інший")
-        if (has_angle && has_comp && sentence_contains_lemma(sent, "на")) {
+        if (has_angle && has_comp && sent.contains_lemma("на")) {
             for (auto& num : numbers) {
                 if (num.consumed || !num.is_angle) continue;
-                if (num.first_idx > 0
-                    && to_lower_utf8(sent.tokens[num.first_idx - 1].lemma) == "на") {
+                if (num.idx > 0 && sent.tokens[num.idx - 1].lemma == "на") {
                     problem.facts.push_back(Fact{GeometryProperty::AngleDiff, num.normalized_value});
                     num.consumed = true;
                     break;
@@ -451,15 +328,14 @@ Extractor::extract(const AnalysisResult& analysis) const {
             const ConlluToken* subj = find_subject_for_anchor(sent, primary);
             if (subj == nullptr) continue;
 
-            const auto subj_lemma = to_lower_utf8(subj->lemma);
-            if (idxs.size() == 2 && is_diagonal_lemma(subj_lemma)) {
+            if (idxs.size() == 2 && is_diagonal_lemma(subj->lemma)) {
                 const double v1 = numbers[idxs[0]].normalized_value;
                 const double v2 = numbers[idxs[1]].normalized_value;
                 problem.facts.push_back(Fact{GeometryProperty::DiagShort, std::min(v1, v2)});
                 problem.facts.push_back(Fact{GeometryProperty::DiagLong, std::max(v1, v2)});
                 continue;
             }
-            if (idxs.size() == 2 && subj_lemma == "кут") {
+            if (idxs.size() == 2 && subj->lemma == "кут") {
                 const double v1 = numbers[idxs[0]].normalized_value;
                 const double v2 = numbers[idxs[1]].normalized_value;
                 problem.facts.push_back(Fact{GeometryProperty::AcuteAngle, std::min(v1, v2)});
@@ -471,7 +347,7 @@ Extractor::extract(const AnalysisResult& analysis) const {
                 const auto& span = numbers[idx];
                 const ConlluToken* local_subj = find_subject_for_anchor(sent, span);
                 const ConlluToken* effective = local_subj != nullptr ? local_subj : subj;
-                if (auto prop = map_noun_to_property(sent, *effective, span)) {
+                if (auto prop = classify_geometric_noun(sent, *effective, span.normalized_value)) {
                     problem.facts.push_back(Fact{*prop, span.normalized_value});
                 }
             }

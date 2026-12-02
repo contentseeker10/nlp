@@ -6,6 +6,8 @@
 
 #include "preprocessor.hpp"
 
+#include "core/utils.hpp"
+
 #include <uni_algo/norm.h>
 #include <uni_algo/ranges_conv.h>
 #include <uni_algo/prop.h>
@@ -54,10 +56,6 @@ namespace
         {"\u00B0", " градусів "},
         {"\u00BA", " градусів "}
     });
-
-    constexpr bool is_ascii_digit(char c) noexcept {
-        return c >= '0' && c <= '9';
-    }
 
     constexpr bool is_op(char32_t cp) noexcept {
         return cp == U'=' || cp == U'+' || cp == U'*' || cp == U'/'

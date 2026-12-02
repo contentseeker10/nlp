@@ -6,19 +6,15 @@
 
 #include "analyzer.hpp"
 
-#include <uni_algo/case.h>
+#include "core/utils.hpp"
 
 #include <charconv>
-#include <optional>
+#include <cstddef>
 #include <ranges>
 #include <utility>
 
 namespace
 {
-    [[nodiscard]] std::string to_lower_utf8(std::string_view sv) {
-        return una::cases::to_lowercase_utf8(sv);
-    }
-
     [[nodiscard]] std::string_view trim_cr(std::string_view sv) noexcept {
         if (!sv.empty() && sv.back() == '\r') {
             sv.remove_suffix(1);
@@ -49,101 +45,24 @@ namespace
             || lemma == "порахувати";
     }
 
-    [[nodiscard]] bool is_interrogative_token(const ConlluToken& tok, std::string_view lower_lemma) noexcept {
+    [[nodiscard]] bool is_interrogative_token(const ConlluToken& tok) noexcept {
         if (tok.feats.find("PronType=Int") != std::string::npos) {
             return true;
         }
-        return lower_lemma == "чому"
-            || lower_lemma == "який"
-            || lower_lemma == "яка"
-            || lower_lemma == "яке"
-            || lower_lemma == "які"
-            || lower_lemma == "скільки";
+        return tok.lemma == "чому"
+            || tok.lemma == "який"
+            || tok.lemma == "яка"
+            || tok.lemma == "яке"
+            || tok.lemma == "які"
+            || tok.lemma == "скільки";
     }
 
-    [[nodiscard]] bool sentence_has_modifier(const ConlluSentence& sent, std::string_view needle) {
-        for (const auto& tok : sent.tokens) {
-            if (to_lower_utf8(tok.lemma) == needle) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    [[nodiscard]] bool has_dependent_lemma(const ConlluSentence& sent,
-                                           int head_id,
-                                           std::string_view needle_a,
-                                           std::string_view needle_b = {}) {
-        for (const auto* child : sent.children_of(head_id)) {
-            const auto lemma = to_lower_utf8(child->lemma);
-            if (lemma == needle_a || (!needle_b.empty() && lemma == needle_b)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    [[nodiscard]] bool is_diagonal_lemma(std::string_view lemma) noexcept {
-        return lemma == "діагональ" || lemma == "діагонал" || lemma == "бісектриса";
-    }
-
-    [[nodiscard]] std::optional<GeometryProperty>
-    classify_target_noun(const ConlluSentence& sent, const ConlluToken& noun) {
-        const std::string lemma = to_lower_utf8(noun.lemma);
-
-        if (lemma == "периметр") return GeometryProperty::Perimeter;
-        if (lemma == "площа")    return GeometryProperty::Area;
-        if (lemma == "висота")   return GeometryProperty::Height;
-        if (lemma == "радіус")   return GeometryProperty::Inradius;
-        if (lemma == "діаметр")  return GeometryProperty::Indiameter;
-        if (lemma == "сторона")  return GeometryProperty::Side;
-
-        if (lemma == "лінія") {
-            if (has_dependent_lemma(sent, noun.id, "середній")
-                || sentence_has_modifier(sent, "середній")) {
-                return GeometryProperty::Midline;
-            }
-        }
-
-        if (is_diagonal_lemma(lemma)) {
-            if (has_dependent_lemma(sent, noun.id, "більший", "довший")) {
-                return GeometryProperty::DiagLong;
-            }
-            if (has_dependent_lemma(sent, noun.id, "менший", "коротший")) {
-                return GeometryProperty::DiagShort;
-            }
-            if (has_dependent_lemma(sent, noun.id, "другий", "інший")) {
-                return GeometryProperty::DiagOther;
-            }
-            return GeometryProperty::DiagOther;
-        }
-
-        if (lemma == "кут") {
-            const bool has_diag = sentence_has_modifier(sent, "діагональ")
-                               || sentence_has_modifier(sent, "діагонал");
-            const bool has_side = sentence_has_modifier(sent, "сторона");
-            if (has_diag && has_side) {
-                return GeometryProperty::DiagSideAcuteAngle;
-            }
-            if (has_dependent_lemma(sent, noun.id, "тупий", "більший")) {
-                return GeometryProperty::ObtuseAngle;
-            }
-            if (has_dependent_lemma(sent, noun.id, "гострий", "менший")) {
-                return GeometryProperty::AcuteAngle;
-            }
-            return GeometryProperty::AcuteAngle;
-        }
-
-        return std::nullopt;
-    }
-
-    [[nodiscard]] bool is_query_sentence_impl(const ConlluSentence& sent) {
+    [[nodiscard]] bool is_query_sentence_impl(const ConlluSentence& sent) noexcept {
         if (sent.tokens.empty()) return false;
         if (sent.tokens.back().form == "?") return true;
 
         for (const auto& tok : sent.tokens) {
-            const std::string lower = to_lower_utf8(tok.lemma);
-            if (is_query_verb_lemma(lower) || is_interrogative_token(tok, lower)) {
+            if (is_query_verb_lemma(tok.lemma) || is_interrogative_token(tok)) {
                 return true;
             }
         }
@@ -153,12 +72,12 @@ namespace
     [[nodiscard]] std::optional<QueryTarget> extract_target_from_sentence(const ConlluSentence& sent) {
         // Prefer direct object / subject of an explicit query verb ("Знайдіть ...").
         for (const auto& tok : sent.tokens) {
-            if (!is_query_verb_lemma(to_lower_utf8(tok.lemma))) {
+            if (!is_query_verb_lemma(tok.lemma)) {
                 continue;
             }
             for (const auto* child : sent.children_of(tok.id)) {
                 if (child->deprel == "obj" || child->deprel == "nsubj" || child->deprel == "obl") {
-                    if (auto prop = classify_target_noun(sent, *child)) {
+                    if (auto prop = classify_geometric_noun(sent, *child)) {
                         return QueryTarget{*prop};
                     }
                 }
@@ -168,19 +87,55 @@ namespace
         // Fallback for interrogative structures like "Чому дорівнює друга діагональ ромба?".
         for (const auto& tok : sent.tokens) {
             if (tok.deprel == "nsubj" || tok.deprel == "obj") {
-                if (auto prop = classify_target_noun(sent, tok)) {
+                if (auto prop = classify_geometric_noun(sent, tok)) {
                     return QueryTarget{*prop};
                 }
             }
         }
 
         for (const auto& tok : sent.tokens) {
-            if (auto prop = classify_target_noun(sent, tok)) {
+            if (auto prop = classify_geometric_noun(sent, tok)) {
                 return QueryTarget{*prop};
             }
         }
 
         return std::nullopt;
+    }
+
+    // Rejoin decimal numbers split by UDPipe's Ukrainian tokenizer (NUM + '.' + NUM -> "8.5").
+    void merge_split_decimals(ConlluSentence& sent) {
+        std::vector<ConlluToken> merged;
+        merged.reserve(sent.tokens.size());
+
+        const std::size_t n = sent.tokens.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            if (i + 2 < n
+                && (sent.tokens[i].upos == "NUM" || is_ascii_digits(sent.tokens[i].form))
+                && is_ascii_digits(sent.tokens[i].form)
+                && sent.tokens[i + 1].form == "."
+                && is_ascii_digits(sent.tokens[i + 2].form)) {
+                ConlluToken joined = sent.tokens[i];
+                const int dot_id = sent.tokens[i + 1].id;
+                const int frac_id = sent.tokens[i + 2].id;
+
+                joined.form = sent.tokens[i].form + "." + sent.tokens[i + 2].form;
+                joined.form_lower = joined.form;
+                joined.lemma = joined.form;
+                joined.misc = sent.tokens[i + 2].misc;
+                merged.push_back(std::move(joined));
+
+                for (std::size_t j = i + 3; j < n; ++j) {
+                    if (sent.tokens[j].head == dot_id || sent.tokens[j].head == frac_id) {
+                        sent.tokens[j].head = sent.tokens[i].id;
+                    }
+                }
+                i += 2;
+                continue;
+            }
+            merged.push_back(std::move(sent.tokens[i]));
+        }
+
+        sent.tokens = std::move(merged);
     }
 } // namespace
 
@@ -203,12 +158,107 @@ std::vector<const ConlluToken*> ConlluSentence::children_of(int id) const {
     return children;
 }
 
+bool ConlluSentence::contains_lemma(std::string_view lower_lemma) const noexcept {
+    for (const auto& tok : tokens) {
+        if (tok.lemma == lower_lemma) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ConlluSentence::has_child_lemma(int head_id,
+                                     std::string_view m1,
+                                     std::string_view m2) const noexcept {
+    for (const auto& tok : tokens) {
+        if (tok.head == head_id && (tok.lemma == m1 || (!m2.empty() && tok.lemma == m2))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool is_diagonal_lemma(std::string_view lower_lemma) noexcept {
+    return lower_lemma == "діагональ"
+        || lower_lemma == "діагонал"
+        || lower_lemma == "бісектриса";
+}
+
+bool is_geometric_noun_lemma(std::string_view lower_lemma) noexcept {
+    return lower_lemma == "сторона"
+        || lower_lemma == "периметр"
+        || lower_lemma == "площа"
+        || lower_lemma == "висота"
+        || lower_lemma == "лінія"
+        || lower_lemma == "радіус"
+        || lower_lemma == "діаметр"
+        || is_diagonal_lemma(lower_lemma)
+        || lower_lemma == "кут";
+}
+
+std::optional<GeometryProperty>
+classify_geometric_noun(const ConlluSentence& sent,
+                        const ConlluToken& noun,
+                        std::optional<double> numeric_value) {
+    const std::string_view lemma = noun.lemma;
+
+    if (lemma == "периметр") return GeometryProperty::Perimeter;
+    if (lemma == "площа")    return GeometryProperty::Area;
+    if (lemma == "висота")   return GeometryProperty::Height;
+    if (lemma == "радіус")   return GeometryProperty::Inradius;
+    if (lemma == "діаметр")  return GeometryProperty::Indiameter;
+    if (lemma == "сторона")  return GeometryProperty::Side;
+
+    if (lemma == "лінія") {
+        if (sent.has_child_lemma(noun.id, "середній")
+            || sent.contains_lemma("середній")) {
+            return GeometryProperty::Midline;
+        }
+    }
+
+    if (is_diagonal_lemma(lemma)) {
+        if (sent.has_child_lemma(noun.id, "більший", "довший")) {
+            return GeometryProperty::DiagLong;
+        }
+        if (sent.has_child_lemma(noun.id, "менший", "коротший")) {
+            return GeometryProperty::DiagShort;
+        }
+        if (sent.has_child_lemma(noun.id, "другий", "інший")) {
+            return GeometryProperty::DiagOther;
+        }
+        return numeric_value.has_value() ? GeometryProperty::DiagKnown : GeometryProperty::DiagOther;
+    }
+
+    if (lemma == "кут") {
+        if (!numeric_value.has_value()) {
+            const bool has_diag = sent.contains_lemma("діагональ")
+                               || sent.contains_lemma("діагонал");
+            if (has_diag && sent.contains_lemma("сторона")) {
+                return GeometryProperty::DiagSideAcuteAngle;
+            }
+        }
+        if (sent.has_child_lemma(noun.id, "тупий", "більший")) {
+            return GeometryProperty::ObtuseAngle;
+        }
+        if (sent.has_child_lemma(noun.id, "гострий", "менший")) {
+            return GeometryProperty::AcuteAngle;
+        }
+        if (numeric_value.has_value() && *numeric_value > 90.0) {
+            return GeometryProperty::ObtuseAngle;
+        }
+        return GeometryProperty::AcuteAngle;
+    }
+
+    return std::nullopt;
+}
+
 std::expected<ConlluDocument, std::string> parse_conllu(std::string_view raw_conllu) {
     ConlluDocument doc;
     ConlluSentence current;
 
     auto flush_sentence = [&doc, &current]() {
         if (!current.tokens.empty()) {
+            merge_split_decimals(current);
             doc.sentences.push_back(std::move(current));
             current = ConlluSentence{};
         } else {
@@ -254,7 +304,8 @@ std::expected<ConlluDocument, std::string> parse_conllu(std::string_view raw_con
         current.tokens.push_back(ConlluToken{
             .id = *id,
             .form = std::string(cols[1]),
-            .lemma = std::string(cols[2]),
+            .form_lower = to_lower_utf8(cols[1]),
+            .lemma = to_lower_utf8(cols[2]),
             .upos = std::string(cols[3]),
             .feats = std::string(cols[5]),
             .head = *head,

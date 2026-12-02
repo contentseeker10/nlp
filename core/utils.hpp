@@ -8,8 +8,10 @@
 
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct ProblemRecord final {
@@ -33,3 +35,10 @@ public:
 
 [[nodiscard]] std::filesystem::path find_project_root();
 [[nodiscard]] std::string format_number(double value);
+
+[[nodiscard]] constexpr bool is_ascii_digit(char c) noexcept {
+    return c >= '0' && c <= '9';
+}
+[[nodiscard]] bool is_ascii_digits(std::string_view sv) noexcept;
+[[nodiscard]] std::string to_lower_utf8(std::string_view sv);
+[[nodiscard]] std::optional<double> parse_double(std::string_view sv) noexcept;

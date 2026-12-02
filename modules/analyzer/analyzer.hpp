@@ -10,6 +10,7 @@
 #include "modules/solver/solver.hpp"
 
 #include <expected>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,7 +18,8 @@
 struct ConlluToken final {
     int id{};
     std::string form;
-    std::string lemma;
+    std::string form_lower;
+    std::string lemma; // Normalized to lowercase UTF-8 by parse_conllu().
     std::string upos;
     std::string feats;
     int head{};
@@ -31,6 +33,10 @@ struct ConlluSentence final {
 
     [[nodiscard]] const ConlluToken* find_by_id(int id) const noexcept;
     [[nodiscard]] std::vector<const ConlluToken*> children_of(int id) const;
+    [[nodiscard]] bool contains_lemma(std::string_view lower_lemma) const noexcept;
+    [[nodiscard]] bool has_child_lemma(int head_id,
+                                       std::string_view m1,
+                                       std::string_view m2 = {}) const noexcept;
 };
 
 struct ConlluDocument final {
@@ -39,6 +45,13 @@ struct ConlluDocument final {
 
 [[nodiscard]] std::expected<ConlluDocument, std::string>
 parse_conllu(std::string_view raw_conllu);
+
+[[nodiscard]] bool is_diagonal_lemma(std::string_view lower_lemma) noexcept;
+[[nodiscard]] bool is_geometric_noun_lemma(std::string_view lower_lemma) noexcept;
+[[nodiscard]] std::optional<GeometryProperty>
+classify_geometric_noun(const ConlluSentence& sent,
+                        const ConlluToken& noun,
+                        std::optional<double> numeric_value = std::nullopt);
 
 class IUdpipeClient {
 public:
