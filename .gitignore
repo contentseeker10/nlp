@@ -14,3 +14,10 @@ CMakeUserPresets.json
 # Agents
 
 .agents/
+
+# Python
+
+.venv/
+models/
+__pycache__/
+*.pyc

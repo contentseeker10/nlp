@@ -67,7 +67,6 @@ namespace
 } // namespace
 
 struct PyManager::Impl final {
-    // Destruction order matters: modules MUST be destroyed before scoped_interpreter calls Py_Finalize().
     Utf8PreInit pre_init{};
     py::scoped_interpreter guard{};
     std::unordered_map<std::string, py::module_, TransparentStringHash, std::equal_to<>> modules{};
