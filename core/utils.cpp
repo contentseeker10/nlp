@@ -69,7 +69,7 @@ namespace
         }
         return {};
     }
-} // namespace
+}
 
 std::expected<std::vector<ProblemRecord>, std::string>
 ProblemBank::load_xlsx(const std::filesystem::path& path) {

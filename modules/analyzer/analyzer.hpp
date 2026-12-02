@@ -19,7 +19,7 @@ struct ConlluToken final {
     int id{};
     std::string form;
     std::string form_lower;
-    std::string lemma; // Normalized to lowercase UTF-8 by parse_conllu().
+    std::string lemma;
     std::string upos;
     std::string feats;
     int head{};

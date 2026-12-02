@@ -136,7 +136,6 @@ namespace
             }
         }
 
-        // Pattern: "у/в <NUM> раз(и/ів)"
         for (auto& num : numbers) {
             if (num.consumed || num.unit_id.has_value()) continue;
             const std::size_t i = num.idx;
@@ -173,14 +172,12 @@ namespace
         const ConlluToken* anchor = sent.find_by_id(span.anchor_id);
         if (anchor == nullptr) return nullptr;
 
-        // 1. Direct geometric head (e.g., "кут 25 градусів" -> "градусів" depends on "кут").
         if (const ConlluToken* parent = sent.find_by_id(anchor->head)) {
             if (const ConlluToken* unwrapped = unwrap_subject(sent, parent)) {
                 return unwrapped;
             }
         }
 
-        // 2. Direct subject attached to the anchor itself (e.g., "а висота - 4 см").
         for (const auto* child : sent.children_of(anchor->id)) {
             if (child->deprel == "nsubj" || child->deprel == "nsubj:pass") {
                 if (const ConlluToken* unwrapped = unwrap_subject(sent, child)) {
@@ -189,7 +186,6 @@ namespace
             }
         }
 
-        // 3. Walk up head chain (handling conj / obl / obj) to find governing clause's nsubj.
         int cur_id = anchor->id;
         for (int depth = 0; depth < 5; ++depth) {
             const ConlluToken* cur = sent.find_by_id(cur_id);
@@ -208,7 +204,6 @@ namespace
             cur_id = parent->id;
         }
 
-        // 4. Nearest preceding geometric noun in the same sentence before the number.
         for (std::size_t j = span.idx; j > 0; --j) {
             const auto& cand = sent.tokens[j - 1];
             if (is_geometric_noun_lemma(cand.lemma)) {
@@ -231,7 +226,7 @@ namespace
         }
         return cur->id;
     }
-} // namespace
+}
 
 std::expected<ExtractedProblem, std::string>
 Extractor::extract(const AnalysisResult& analysis) const {
@@ -259,7 +254,6 @@ Extractor::extract(const AnalysisResult& analysis) const {
                            || sent.contains_lemma("довший")
                            || sent.contains_lemma("коротший");
 
-        // 1. Ratios like "3 : 4"
         if (sent.contains_lemma("відноситися") || sent.contains_lemma("відношення")) {
             if (auto ratio = extract_ratio_span(sent, numbers)) {
                 const double lo = std::min(ratio->first, ratio->second);
@@ -274,7 +268,6 @@ Extractor::extract(const AnalysisResult& analysis) const {
             }
         }
 
-        // 2. Multiplicative ratio ("вдвічі більший", "у 3 рази більший")
         if (has_comp) {
             if (auto mult = detect_multiplier_word(sent, numbers)) {
                 if (has_angle) {
@@ -285,7 +278,6 @@ Extractor::extract(const AnalysisResult& analysis) const {
             }
         }
 
-        // 3. Additive angle difference ("на 40 градусів більший за інший")
         if (has_angle && has_comp && sent.contains_lemma("на")) {
             for (auto& num : numbers) {
                 if (num.consumed || !num.is_angle) continue;
@@ -297,7 +289,6 @@ Extractor::extract(const AnalysisResult& analysis) const {
             }
         }
 
-        // 4. Angle formed by a diagonal and a side
         if (has_diag && has_side && has_angle) {
             for (auto& num : numbers) {
                 if (num.consumed || !num.is_angle) continue;
@@ -310,7 +301,6 @@ Extractor::extract(const AnalysisResult& analysis) const {
             }
         }
 
-        // 5. General dependency binding (including coordinated pairs like "12 см і 16 см")
         std::unordered_map<int, std::vector<std::size_t>> groups;
         std::vector<int> group_order;
         for (std::size_t k = 0; k < numbers.size(); ++k) {

@@ -64,7 +64,7 @@ namespace
             return std::unexpected(std::string(e.what()));
         }
     }
-} // namespace
+}
 
 struct PyManager::Impl final {
     Utf8PreInit pre_init{};

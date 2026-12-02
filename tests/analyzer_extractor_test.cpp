@@ -49,7 +49,7 @@ namespace
         "2\tплощу\tплоща\tNOUN\t_\t_\t1\tobj\t_\t_\n"
         "3\tромба\tромба\tNOUN\t_\t_\t2\tnmod\t_\tSpaceAfter=No\n"
         "4\t.\t.\tPUNCT\t_\t_\t1\tpunct\t_\t_\n";
-} // namespace
+}
 
 TEST(AnalyzerExtractorTest, ParsesConlluAndSkipsMultiwordIds) {
     const std::string conllu_with_mwt =

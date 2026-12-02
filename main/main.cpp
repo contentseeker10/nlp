@@ -141,7 +141,7 @@ namespace
         std::println("\nSummary: {}/{} passed", passed, records->size());
         return passed == static_cast<int>(records->size()) ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-} // namespace
+}
 
 int main() {
     SetConsoleCP(CP_UTF8);

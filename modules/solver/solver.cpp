@@ -592,7 +592,7 @@ namespace
         }
         return {};
     }
-} // namespace
+}
 
 std::string_view property_name_uk(GeometryProperty prop) noexcept {
     switch (prop) {

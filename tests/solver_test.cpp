@@ -69,7 +69,7 @@ TEST(SolverTest, DetectsContradictoryFactsAndInvariants) {
         .figure = FigureKind::Rhombus,
         .facts = {
             {GeometryProperty::Side, 5.0},
-            {GeometryProperty::Height, 8.0} // Height > Side is impossible
+            {GeometryProperty::Height, 8.0}
         }
     };
 

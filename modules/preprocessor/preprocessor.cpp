@@ -59,8 +59,8 @@ namespace
 
     constexpr bool is_op(char32_t cp) noexcept {
         return cp == U'=' || cp == U'+' || cp == U'*' || cp == U'/'
-                    || cp == U'\u2220'  // ∠
-                    || cp == U'\u221A'; // √
+                    || cp == U'\u2220'
+                    || cp == U'\u221A';
     }
 
     constexpr auto kUnitReplacements = std::to_array<Replacement>({
@@ -127,29 +127,29 @@ namespace
 
     constexpr char cyrillic_homoglyph_to_latin(char32_t cp) noexcept {
         switch (cp) {
-            case U'\u0410': return 'A'; // А
-            case U'\u0412': return 'B'; // В
-            case U'\u0421': return 'C'; // С
-            case U'\u0415': return 'E'; // Е
-            case U'\u041D': return 'H'; // Н
-            case U'\u0406': return 'I'; // І
-            case U'\u041A': return 'K'; // К
-            case U'\u041C': return 'M'; // М
-            case U'\u041E': return 'O'; // О
-            case U'\u0420': return 'P'; // Р
-            case U'\u0422': return 'T'; // Т
-            case U'\u0425': return 'X'; // Х
+            case U'\u0410': return 'A';
+            case U'\u0412': return 'B';
+            case U'\u0421': return 'C';
+            case U'\u0415': return 'E';
+            case U'\u041D': return 'H';
+            case U'\u0406': return 'I';
+            case U'\u041A': return 'K';
+            case U'\u041C': return 'M';
+            case U'\u041E': return 'O';
+            case U'\u0420': return 'P';
+            case U'\u0422': return 'T';
+            case U'\u0425': return 'X';
             default:        return '\0';
         }
     }
 
     constexpr bool is_ukrainian_single_letter_word(char32_t cp) noexcept {
-        return cp == U'\u0410'  // А
-            || cp == U'\u0412'  // В
-            || cp == U'\u0406'  // І
-            || cp == U'\u041E'; // О
+        return cp == U'\u0410'
+            || cp == U'\u0412'
+            || cp == U'\u0406'
+            || cp == U'\u041E';
     }
-} // namespace
+}
 
 Preprocessor::ProcessedTextBuilder& Preprocessor::ProcessedTextBuilder::normalize_unicode() {
     if (!una::norm::is_nfc_utf8(_input)) {

@@ -70,7 +70,6 @@ namespace
     }
 
     [[nodiscard]] std::optional<QueryTarget> extract_target_from_sentence(const ConlluSentence& sent) {
-        // Prefer direct object / subject of an explicit query verb ("Знайдіть ...").
         for (const auto& tok : sent.tokens) {
             if (!is_query_verb_lemma(tok.lemma)) {
                 continue;
@@ -84,7 +83,6 @@ namespace
             }
         }
 
-        // Fallback for interrogative structures like "Чому дорівнює друга діагональ ромба?".
         for (const auto& tok : sent.tokens) {
             if (tok.deprel == "nsubj" || tok.deprel == "obj") {
                 if (auto prop = classify_geometric_noun(sent, tok)) {
@@ -102,7 +100,6 @@ namespace
         return std::nullopt;
     }
 
-    // Rejoin decimal numbers split by UDPipe's Ukrainian tokenizer (NUM + '.' + NUM -> "8.5").
     void merge_split_decimals(ConlluSentence& sent) {
         std::vector<ConlluToken> merged;
         merged.reserve(sent.tokens.size());
@@ -137,7 +134,7 @@ namespace
 
         sent.tokens = std::move(merged);
     }
-} // namespace
+}
 
 const ConlluToken* ConlluSentence::find_by_id(int id) const noexcept {
     for (const auto& tok : tokens) {
@@ -290,7 +287,6 @@ std::expected<ConlluDocument, std::string> parse_conllu(std::string_view raw_con
             return std::unexpected("Недостатньо колонок у рядку CoNLL-U");
         }
 
-        // Skip multiword tokens (e.g., "1-2") and empty nodes (e.g., "1.1") per CoNLL-U spec.
         if (cols[0].find('-') != std::string_view::npos || cols[0].find('.') != std::string_view::npos) {
             continue;
         }
