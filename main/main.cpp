@@ -182,9 +182,17 @@ int main() {
             return EXIT_FAILURE;
         }
 
-        std::println("Answer: {} {}",
-                     format_number(result->solution.value),
-                     result->solution.unit);
+        if (result->solution.secondary_value.has_value()) {
+            std::println("Answer: {} {} і {} {}",
+                         format_number(result->solution.value),
+                         result->solution.unit,
+                         format_number(*result->solution.secondary_value),
+                         result->solution.unit);
+        } else {
+            std::println("Answer: {} {}",
+                         format_number(result->solution.value),
+                         result->solution.unit);
+        }
         if (verbose) {
             std::println("Prepared: {}", result->prepared);
             for (const auto& step : result->solution.steps) {

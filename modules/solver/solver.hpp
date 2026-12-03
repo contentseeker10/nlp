@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <array>
 #include <expected>
 #include <functional>
 #include <optional>
@@ -32,6 +33,8 @@ enum class GeometryProperty {
     DiagShort,
     DiagKnown,
     DiagOther,
+    DiagSum,
+    DiagDiff,
     Height,
     Inradius,
     Indiameter,
@@ -45,8 +48,54 @@ enum class GeometryProperty {
 
 enum class ValueDomain {
     PositiveScalar,
+    NonNegativeScalar,
     OpenAngle180,
     NonNegativeAngleDiff
+};
+
+struct RhombusVertices final {
+    std::array<char, 4> order{'\0', '\0', '\0', '\0'};
+
+    [[nodiscard]] bool valid() const noexcept {
+        return order[0] != '\0';
+    }
+
+    [[nodiscard]] std::optional<int> index_of(char v) const noexcept {
+        for (int i = 0; i < 4; ++i) {
+            if (order[static_cast<std::size_t>(i)] == v) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    }
+
+    [[nodiscard]] bool is_side(std::string_view seg) const noexcept {
+        if (!valid() || seg.size() != 2) {
+            return false;
+        }
+        const auto i = index_of(seg[0]);
+        const auto j = index_of(seg[1]);
+        if (!i.has_value() || !j.has_value() || *i == *j) {
+            return false;
+        }
+        const int diff = (*i - *j + 4) % 4;
+        return diff == 1 || diff == 3;
+    }
+
+    [[nodiscard]] std::optional<int> diagonal_endpoint_parity(std::string_view seg) const noexcept {
+        if (!valid() || seg.size() != 2) {
+            return std::nullopt;
+        }
+        const auto i = index_of(seg[0]);
+        const auto j = index_of(seg[1]);
+        if (!i.has_value() || !j.has_value() || *i == *j) {
+            return std::nullopt;
+        }
+        if (((*i - *j + 4) % 4) == 2) {
+            return *i % 2;
+        }
+        return std::nullopt;
+    }
 };
 
 struct PropertyDescriptor final {
@@ -79,14 +128,19 @@ struct Fact final {
 struct ExtractedProblem final {
     FigureKind figure{FigureKind::Rhombus};
     std::vector<Fact> facts{};
+    RhombusVertices vertices{};
+    std::optional<int> acute_vertex_parity{};
 };
 
 struct QueryTarget final {
     GeometryProperty property{GeometryProperty::Area};
+    bool is_plural{false};
+    std::string label{};
 };
 
 struct Solution final {
     double value{};
+    std::optional<double> secondary_value{};
     std::string unit{};
     std::vector<std::string> steps{};
 };

@@ -48,7 +48,10 @@ struct ConlluDocument final {
 parse_conllu(std::string_view raw_conllu);
 
 [[nodiscard]] bool is_diagonal_lemma(std::string_view lower_lemma) noexcept;
+[[nodiscard]] bool is_angle_lemma(std::string_view lower_lemma) noexcept;
 [[nodiscard]] bool is_geometric_noun_lemma(std::string_view lower_lemma) noexcept;
+[[nodiscard]] std::optional<std::string>
+extract_attached_label(const ConlluSentence& sent, const ConlluToken& tok);
 [[nodiscard]] std::optional<GeometryProperty>
 classify_geometric_noun(const ConlluSentence& sent,
                         const ConlluToken& noun,
@@ -75,7 +78,9 @@ static_assert(UdpipeClient<PyUdpipeClient>);
 struct AnalysisResult final {
     ConlluDocument document;
     std::vector<bool> is_query_sentence;
+    std::vector<int> query_target_token_ids;
     QueryTarget target{};
+    RhombusVertices vertices{};
 };
 
 [[nodiscard]] std::expected<AnalysisResult, std::string>

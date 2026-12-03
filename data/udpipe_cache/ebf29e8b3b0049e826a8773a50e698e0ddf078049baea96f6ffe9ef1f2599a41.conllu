@@ -1,0 +1,20 @@
+# generator = UDPipe 2, https://lindat.mff.cuni.cz/services/udpipe
+# udpipe_model = ukrainian-iu-ud-2.12-230717
+# udpipe_model_licence = CC BY-NC-SA
+# newdoc
+# newpar
+# sent_id = 1
+# text = Знайдіть площу ромба зі стороною 10 см і висотою 6 см.
+1	Знайдіть	знайти	VERB	Vmem-2p	Aspect=Perf|Mood=Imp|Number=Plur|Person=2|VerbForm=Fin	0	root	_	_
+2	площу	площа	NOUN	Ncfsan	Animacy=Inan|Case=Acc|Gender=Fem|Number=Sing	1	obj	_	_
+3	ромба	ромб	NOUN	Ncmsgn	Animacy=Inan|Case=Gen|Gender=Masc|Number=Sing	2	nmod	_	_
+4	зі	зі	ADP	Spsi	Case=Ins	5	case	_	_
+5	стороною	сторона	NOUN	Ncfsin	Animacy=Inan|Case=Ins|Gender=Fem|Number=Sing	3	nmod	_	_
+6	10	10	NUM	Mlc-g	Case=Gen|NumType=Card|Uninflect=Yes	7	nummod	_	_
+7	см	см	NOUN	Y	Abbr=Yes|Animacy=Inan|Case=Gen|Gender=Masc|Number=Plur|Uninflect=Yes	5	flat:title	_	_
+8	і	і	CCONJ	Ccs	_	9	cc	_	_
+9	висотою	висота	NOUN	Ncfsin	Animacy=Inan|Case=Ins|Gender=Fem|Number=Sing	5	conj	_	_
+10	6	6	NUM	Mlc-n	Case=Nom|NumType=Card|Uninflect=Yes	11	nummod:gov	_	_
+11	см	см	NOUN	Y	Abbr=Yes|Animacy=Inan|Case=Gen|Gender=Masc|Number=Plur|Uninflect=Yes	9	flat:title	_	SpaceAfter=No
+12	.	.	PUNCT	U	_	1	punct	_	SpaceAfter=No
+

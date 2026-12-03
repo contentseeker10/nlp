@@ -178,15 +178,24 @@ namespace
         return std::nullopt;
     }
 
+    [[nodiscard]] bool is_two_letter_segment(const ConlluToken& tok) noexcept {
+        return tok.form.size() == 2
+            && tok.form[0] >= 'A' && tok.form[0] <= 'Z'
+            && tok.form[1] >= 'A' && tok.form[1] <= 'Z';
+    }
+
     [[nodiscard]] const ConlluToken* unwrap_subject(const ConlluSentence& sent,
-                                                    const ConlluToken* subj) {
-        if (subj == nullptr) return nullptr;
-        if (is_geometric_noun_lemma(subj->lemma)) {
+                                                    const ConlluToken* subj,
+                                                    int excluded_token_id) {
+        if (subj == nullptr || subj->id == excluded_token_id) return nullptr;
+        if (is_geometric_noun_lemma(subj->lemma) || is_two_letter_segment( *subj )) {
             return subj;
         }
         if (is_placeholder_pronoun(subj->lemma)) {
             for (const auto* child : sent.children_of(subj->id)) {
-                if (child->deprel == "nmod" && is_geometric_noun_lemma(child->lemma)) {
+                if (child->deprel == "nmod"
+                    && child->id != excluded_token_id
+                    && is_geometric_noun_lemma(child->lemma)) {
                     return child;
                 }
             }
@@ -195,21 +204,22 @@ namespace
     }
 
     [[nodiscard]] const ConlluToken* find_subject_for_anchor(const ConlluSentence& sent,
-                                                             const NumberSpan& span) {
+                                                             const NumberSpan& span,
+                                                             int excluded_token_id) {
         const ConlluToken* anchor = sent.find_by_id(span.anchor_id);
         if (anchor == nullptr) return nullptr;
 
-        if (const ConlluToken* parent = sent.find_by_id(anchor->head)) {
-            if (const ConlluToken* unwrapped = unwrap_subject(sent, parent)) {
-                return unwrapped;
+        for (const auto* child : sent.children_of(anchor->id)) {
+            if (child->deprel == "nsubj" || child->deprel == "nsubj:pass") {
+                if (const ConlluToken* unwrapped = unwrap_subject(sent, child, excluded_token_id)) {
+                    return unwrapped;
+                }
             }
         }
 
-        for (const auto* child : sent.children_of(anchor->id)) {
-            if (child->deprel == "nsubj" || child->deprel == "nsubj:pass") {
-                if (const ConlluToken* unwrapped = unwrap_subject(sent, child)) {
-                    return unwrapped;
-                }
+        if (const ConlluToken* parent = sent.find_by_id(anchor->head)) {
+            if (const ConlluToken* unwrapped = unwrap_subject(sent, parent, excluded_token_id)) {
+                return unwrapped;
             }
         }
 
@@ -223,7 +233,7 @@ namespace
 
             for (const auto* child : sent.children_of(parent->id)) {
                 if (child->deprel == "nsubj" || child->deprel == "nsubj:pass") {
-                    if (const ConlluToken* unwrapped = unwrap_subject(sent, child)) {
+                    if (const ConlluToken* unwrapped = unwrap_subject(sent, child, excluded_token_id)) {
                         return unwrapped;
                     }
                 }
@@ -233,11 +243,37 @@ namespace
 
         for (std::size_t j = span.idx; j > 0; --j) {
             const auto& cand = sent.tokens[j - 1];
-            if (is_geometric_noun_lemma(cand.lemma)) {
+            if (cand.id != excluded_token_id && is_geometric_noun_lemma(cand.lemma)) {
                 return &cand;
             }
         }
 
+        return nullptr;
+    }
+
+    [[nodiscard]] const ConlluToken* find_clause_subject_token(const ConlluSentence& sent,
+                                                               const NumberSpan& span) {
+        const ConlluToken* anchor = sent.find_by_id(span.anchor_id);
+        if (anchor == nullptr) return nullptr;
+
+        for (const auto* child : sent.children_of(anchor->id)) {
+            if (child->deprel == "nsubj" || child->deprel == "nsubj:pass") {
+                return child;
+            }
+        }
+        int cur_id = anchor->id;
+        for (int depth = 0; depth < 4; ++depth) {
+            const ConlluToken* cur = sent.find_by_id(cur_id);
+            if (cur == nullptr || cur->head == 0) break;
+            const ConlluToken* parent = sent.find_by_id(cur->head);
+            if (parent == nullptr) break;
+            for (const auto* child : sent.children_of(parent->id)) {
+                if (child->deprel == "nsubj" || child->deprel == "nsubj:pass") {
+                    return child;
+                }
+            }
+            cur_id = parent->id;
+        }
         return nullptr;
     }
 
@@ -246,18 +282,30 @@ namespace
         if (cur == nullptr) return span.anchor_id;
 
         if (cur->deprel == "conj" && cur->head != 0) {
-            const ConlluToken* parent = sent.find_by_id(cur->head);
-            if (parent != nullptr && parent->upos != "VERB") {
-                return parent->id;
+            const bool has_own_subj = std::ranges::any_of(sent.children_of(cur->id), [](const ConlluToken* c) {
+                return c->deprel == "nsubj" || c->deprel == "nsubj:pass";
+            });
+            if (!has_own_subj) {
+                const ConlluToken* parent = sent.find_by_id(cur->head);
+                if (parent != nullptr && parent->upos != "VERB") {
+                    return parent->id;
+                }
             }
         }
         return cur->id;
     }
 
+    struct PendingLabeledDiag final {
+        double value{};
+        std::string label;
+    };
+
     struct SentenceExtractionContext final {
         const ConlluSentence& sent;
         std::vector<NumberSpan>& numbers;
-        std::vector<Fact>& facts;
+        ExtractedProblem& problem;
+        std::vector<PendingLabeledDiag>& pending_diags;
+        int excluded_target_id{};
         bool has_diag{};
         bool has_angle{};
         bool has_side{};
@@ -280,9 +328,9 @@ namespace
             return;
         }
         if (ctx.has_diag) {
-            ctx.facts.push_back(Fact{GeometryProperty::DiagRatio, hi / lo});
+            ctx.problem.facts.push_back(Fact{GeometryProperty::DiagRatio, hi / lo});
         } else if (ctx.has_angle) {
-            ctx.facts.push_back(Fact{GeometryProperty::AngleRatio, hi / lo});
+            ctx.problem.facts.push_back(Fact{GeometryProperty::AngleRatio, hi / lo});
         }
     }
 
@@ -295,9 +343,9 @@ namespace
             return;
         }
         if (ctx.has_angle) {
-            ctx.facts.push_back(Fact{GeometryProperty::AngleRatio, *mult});
+            ctx.problem.facts.push_back(Fact{GeometryProperty::AngleRatio, *mult});
         } else if (ctx.has_diag) {
-            ctx.facts.push_back(Fact{GeometryProperty::DiagRatio, *mult});
+            ctx.problem.facts.push_back(Fact{GeometryProperty::DiagRatio, *mult});
         }
     }
 
@@ -308,9 +356,35 @@ namespace
         for (auto& num : ctx.numbers) {
             if (num.consumed || !num.is_angle) continue;
             if (num.idx > 0 && ctx.sent.tokens[num.idx - 1].lemma == "на") {
-                ctx.facts.push_back(Fact{GeometryProperty::AngleDiff, num.normalized_value});
+                ctx.problem.facts.push_back(Fact{GeometryProperty::AngleDiff, num.normalized_value});
                 num.consumed = true;
                 return;
+            }
+        }
+    }
+
+    void apply_sum_diff_rule(SentenceExtractionContext& ctx) {
+        for (auto& num : ctx.numbers) {
+            if (num.consumed) continue;
+            const ConlluToken* subj = find_clause_subject_token(ctx.sent, num);
+            if (subj == nullptr || subj->id == ctx.excluded_target_id) continue;
+            if (subj->lemma != "сума" && subj->lemma != "різниця") continue;
+
+            for (const auto* child : ctx.sent.children_of(subj->id)) {
+                if (child->deprel != "nmod") continue;
+                if (is_diagonal_lemma(child->lemma) && !num.is_angle) {
+                    const auto prop = (subj->lemma == "сума")
+                        ? GeometryProperty::DiagSum
+                        : GeometryProperty::DiagDiff;
+                    ctx.problem.facts.push_back(Fact{prop, num.normalized_value});
+                    num.consumed = true;
+                    break;
+                }
+                if (is_angle_lemma(child->lemma) && num.is_angle && subj->lemma == "різниця") {
+                    ctx.problem.facts.push_back(Fact{GeometryProperty::AngleDiff, num.normalized_value});
+                    num.consumed = true;
+                    break;
+                }
             }
         }
     }
@@ -319,15 +393,79 @@ namespace
         if (!ctx.has_diag || !ctx.has_side || !ctx.has_angle) {
             return;
         }
+        if (!ctx.sent.contains_lemma("між") && !ctx.sent.contains_lemma("утворювати")) {
+            return;
+        }
         for (auto& num : ctx.numbers) {
             if (num.consumed || !num.is_angle) continue;
             const auto prop = num.normalized_value <= 45.0
                 ? GeometryProperty::DiagSideAcuteAngle
                 : GeometryProperty::DiagSideObtuseAngle;
-            ctx.facts.push_back(Fact{prop, num.normalized_value});
+            ctx.problem.facts.push_back(Fact{prop, num.normalized_value});
             num.consumed = true;
             return;
         }
+    }
+
+    void record_vertex_parity_if_present(ExtractedProblem& problem,
+                                         const ConlluSentence& sent,
+                                         const ConlluToken& subj,
+                                         GeometryProperty prop,
+                                         double value) {
+        if (!problem.vertices.valid()) {
+            return;
+        }
+        if (prop != GeometryProperty::AcuteAngle && prop != GeometryProperty::ObtuseAngle) {
+            return;
+        }
+        const auto label = extract_attached_label(sent, subj);
+        if (!label.has_value()) {
+            return;
+        }
+        const char vertex = label->size() == 3
+            ? (*label)[1]
+            : (label->size() == 1 ? (*label)[0] : '\0');
+        const auto v_idx = problem.vertices.index_of(vertex);
+        if (!v_idx.has_value()) {
+            return;
+        }
+        if (prop == GeometryProperty::AcuteAngle && value < 90.0) {
+            problem.acute_vertex_parity = *v_idx % 2;
+        } else if (prop == GeometryProperty::ObtuseAngle && value > 90.0) {
+            problem.acute_vertex_parity = (*v_idx + 1) % 2;
+        }
+    }
+
+    void emit_single_span_fact(SentenceExtractionContext& ctx,
+                               const NumberSpan& span,
+                               const ConlluToken& effective) {
+        if (is_two_letter_segment(effective)) {
+            if (!ctx.problem.vertices.valid()) {
+                return;
+            }
+            if (ctx.problem.vertices.is_side(effective.form)) {
+                ctx.problem.facts.push_back(Fact{GeometryProperty::Side, span.normalized_value});
+            } else if (ctx.problem.vertices.diagonal_endpoint_parity(effective.form).has_value()) {
+                ctx.pending_diags.push_back(PendingLabeledDiag{span.normalized_value, effective.form});
+            }
+            return;
+        }
+
+        const auto prop = classify_geometric_noun(ctx.sent, effective, span.normalized_value);
+        if (!prop.has_value()) {
+            return;
+        }
+
+        if (*prop == GeometryProperty::DiagKnown && ctx.problem.vertices.valid()) {
+            if (const auto label = extract_attached_label(ctx.sent, effective);
+                label.has_value() && ctx.problem.vertices.diagonal_endpoint_parity(*label).has_value()) {
+                ctx.pending_diags.push_back(PendingLabeledDiag{span.normalized_value, *label});
+                return;
+            }
+        }
+
+        record_vertex_parity_if_present(ctx.problem, ctx.sent, effective, *prop, span.normalized_value);
+        ctx.problem.facts.push_back(Fact{*prop, span.normalized_value});
     }
 
     void apply_dependency_binding_rule(SentenceExtractionContext& ctx) {
@@ -345,31 +483,29 @@ namespace
         for (int gid : group_order) {
             const auto& idxs = groups[gid];
             const NumberSpan& primary = ctx.numbers[idxs.front()];
-            const ConlluToken* subj = find_subject_for_anchor(ctx.sent, primary);
+            const ConlluToken* subj = find_subject_for_anchor(ctx.sent, primary, ctx.excluded_target_id);
             if (subj == nullptr) continue;
 
             if (idxs.size() == 2 && is_diagonal_lemma(subj->lemma)) {
                 const double v1 = ctx.numbers[idxs[0]].normalized_value;
                 const double v2 = ctx.numbers[idxs[1]].normalized_value;
-                ctx.facts.push_back(Fact{GeometryProperty::DiagShort, std::min(v1, v2)});
-                ctx.facts.push_back(Fact{GeometryProperty::DiagLong, std::max(v1, v2)});
+                ctx.problem.facts.push_back(Fact{GeometryProperty::DiagShort, std::min(v1, v2)});
+                ctx.problem.facts.push_back(Fact{GeometryProperty::DiagLong, std::max(v1, v2)});
                 continue;
             }
-            if (idxs.size() == 2 && subj->lemma == "кут") {
+            if (idxs.size() == 2 && is_angle_lemma(subj->lemma)) {
                 const double v1 = ctx.numbers[idxs[0]].normalized_value;
                 const double v2 = ctx.numbers[idxs[1]].normalized_value;
-                ctx.facts.push_back(Fact{GeometryProperty::AcuteAngle, std::min(v1, v2)});
-                ctx.facts.push_back(Fact{GeometryProperty::ObtuseAngle, std::max(v1, v2)});
+                ctx.problem.facts.push_back(Fact{GeometryProperty::AcuteAngle, std::min(v1, v2)});
+                ctx.problem.facts.push_back(Fact{GeometryProperty::ObtuseAngle, std::max(v1, v2)});
                 continue;
             }
 
             for (std::size_t idx : idxs) {
                 const auto& span = ctx.numbers[idx];
-                const ConlluToken* local_subj = find_subject_for_anchor(ctx.sent, span);
+                const ConlluToken* local_subj = find_subject_for_anchor(ctx.sent, span, ctx.excluded_target_id);
                 const ConlluToken* effective = local_subj != nullptr ? local_subj : subj;
-                if (auto prop = classify_geometric_noun(ctx.sent, *effective, span.normalized_value)) {
-                    ctx.facts.push_back(Fact{*prop, span.normalized_value});
-                }
+                emit_single_span_fact(ctx, span, *effective);
             }
         }
     }
@@ -378,6 +514,7 @@ namespace
         apply_ratio_rule,
         apply_multiplier_rule,
         apply_angle_diff_rule,
+        apply_sum_diff_rule,
         apply_diag_side_angle_rule,
         apply_dependency_binding_rule,
     });
@@ -387,6 +524,8 @@ std::expected<ExtractedProblem, std::string>
 Extractor::extract(const AnalysisResult& analysis) const {
     ExtractedProblem problem;
     problem.figure = FigureKind::Rhombus;
+    problem.vertices = analysis.vertices;
+    std::vector<PendingLabeledDiag> pending_diags;
 
     for (std::size_t s_idx = 0; s_idx < analysis.document.sentences.size(); ++s_idx) {
         const auto& sent = analysis.document.sentences[s_idx];
@@ -398,23 +537,49 @@ Extractor::extract(const AnalysisResult& analysis) const {
             }
         }
 
-        if (s_idx < analysis.is_query_sentence.size() && analysis.is_query_sentence[s_idx]) {
-            continue;
-        }
+        const int excluded_target_id = s_idx < analysis.query_target_token_ids.size()
+            ? analysis.query_target_token_ids[s_idx]
+            : 0;
 
         auto numbers = scan_numbers(sent);
+        const bool has_angle = std::ranges::any_of(sent.tokens, [](const ConlluToken& t) {
+            return is_angle_lemma(t.lemma);
+        });
         SentenceExtractionContext ctx{
             .sent = sent,
             .numbers = numbers,
-            .facts = problem.facts,
+            .problem = problem,
+            .pending_diags = pending_diags,
+            .excluded_target_id = excluded_target_id,
             .has_diag = sentence_contains_diag(sent),
-            .has_angle = sent.contains_lemma("кут"),
+            .has_angle = has_angle,
             .has_side = sent.contains_lemma("сторона"),
             .has_comp = sentence_has_comparison(sent),
         };
 
         for (const auto rule : kSentenceRules) {
             rule(ctx);
+        }
+    }
+
+    if (!pending_diags.empty()) {
+        if (problem.acute_vertex_parity.has_value()) {
+            for (const auto& item : pending_diags) {
+                const auto parity = problem.vertices.diagonal_endpoint_parity(item.label);
+                const auto prop = (parity.has_value() && *parity == *problem.acute_vertex_parity)
+                    ? GeometryProperty::DiagLong
+                    : GeometryProperty::DiagShort;
+                problem.facts.push_back(Fact{prop, item.value});
+            }
+        } else if (pending_diags.size() == 2) {
+            const double v1 = pending_diags[0].value;
+            const double v2 = pending_diags[1].value;
+            problem.facts.push_back(Fact{GeometryProperty::DiagShort, std::min(v1, v2)});
+            problem.facts.push_back(Fact{GeometryProperty::DiagLong, std::max(v1, v2)});
+        } else {
+            for (const auto& item : pending_diags) {
+                problem.facts.push_back(Fact{GeometryProperty::DiagKnown, item.value});
+            }
         }
     }
 

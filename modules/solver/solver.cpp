@@ -30,6 +30,8 @@ namespace
         {GeometryProperty::DiagShort,           "менша діагональ",                         "см",  ValueDomain::PositiveScalar,      "",         ""},
         {GeometryProperty::DiagKnown,           "діагональ",                               "см",  ValueDomain::PositiveScalar,      "",         ""},
         {GeometryProperty::DiagOther,           "друга діагональ",                         "см",  ValueDomain::PositiveScalar,      "",         ""},
+        {GeometryProperty::DiagSum,             "сума діагоналей",                         "см",  ValueDomain::PositiveScalar,      "",         ""},
+        {GeometryProperty::DiagDiff,            "різниця діагоналей",                      "см",  ValueDomain::NonNegativeScalar,   "",         ""},
         {GeometryProperty::Height,              "висота",                                  "см",  ValueDomain::PositiveScalar,      "висота",   ""},
         {GeometryProperty::Inradius,            "радіус вписаного кола",                   "см",  ValueDomain::PositiveScalar,      "радіус",   ""},
         {GeometryProperty::Indiameter,          "діаметр вписаного кола",                  "см",  ValueDomain::PositiveScalar,      "діаметр",  ""},
@@ -90,6 +92,13 @@ namespace
                 if (fact.value <= 0.0) {
                     return std::unexpected(std::format(
                         "Величина '{}' ({}) повинна бути додатною",
+                        desc.name_uk, fact.value));
+                }
+                return {};
+            case ValueDomain::NonNegativeScalar:
+                if (fact.value < 0.0) {
+                    return std::unexpected(std::format(
+                        "Величина '{}' ({}) не може бути від'ємною",
                         desc.name_uk, fact.value));
                 }
                 return {};
@@ -579,6 +588,92 @@ namespace
             }
         });
 
+        rules.push_back({
+            "S = ((d₁ + d₂)² - 4a²) / 4",
+            {GeometryProperty::Side, GeometryProperty::DiagSum},
+            GeometryProperty::Area,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double s = m.at(GeometryProperty::DiagSum);
+                const double a = m.at(GeometryProperty::Side);
+                const double num = s * s - 4.0 * a * a;
+                if (num <= kEps) return std::nullopt;
+                return num * 0.25;
+            }
+        });
+
+        rules.push_back({
+            "S = (4a² - (d₁ - d₂)²) / 4",
+            {GeometryProperty::Side, GeometryProperty::DiagDiff},
+            GeometryProperty::Area,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double d = m.at(GeometryProperty::DiagDiff);
+                const double a = m.at(GeometryProperty::Side);
+                const double num = 4.0 * a * a - d * d;
+                if (num <= kEps) return std::nullopt;
+                return num * 0.25;
+            }
+        });
+
+        rules.push_back({
+            "|d₁ - d₂| = sqrt((d₁ + d₂)² - 8S)",
+            {GeometryProperty::DiagSum, GeometryProperty::Area},
+            GeometryProperty::DiagDiff,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double s = m.at(GeometryProperty::DiagSum);
+                const double disc = s * s - 8.0 * m.at(GeometryProperty::Area);
+                if (disc < -kEps) return std::nullopt;
+                return std::sqrt(std::max(0.0, disc));
+            }
+        });
+
+        rules.push_back({
+            "d₁ + d₂ = sqrt((d₁ - d₂)² + 8S)",
+            {GeometryProperty::DiagDiff, GeometryProperty::Area},
+            GeometryProperty::DiagSum,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double d = m.at(GeometryProperty::DiagDiff);
+                return std::sqrt(d * d + 8.0 * m.at(GeometryProperty::Area));
+            }
+        });
+
+        rules.push_back({
+            "d₁ = (d₁ + d₂ + |d₁ - d₂|) / 2",
+            {GeometryProperty::DiagSum, GeometryProperty::DiagDiff},
+            GeometryProperty::DiagLong,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return 0.5 * (m.at(GeometryProperty::DiagSum) + m.at(GeometryProperty::DiagDiff));
+            }
+        });
+
+        rules.push_back({
+            "d₂ = (d₁ + d₂ - |d₁ - d₂|) / 2",
+            {GeometryProperty::DiagSum, GeometryProperty::DiagDiff},
+            GeometryProperty::DiagShort,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double val = 0.5 * (m.at(GeometryProperty::DiagSum) - m.at(GeometryProperty::DiagDiff));
+                if (val <= kEps) return std::nullopt;
+                return val;
+            }
+        });
+
+        rules.push_back({
+            "d₁ + d₂ = d₁ + d₂",
+            {GeometryProperty::DiagLong, GeometryProperty::DiagShort},
+            GeometryProperty::DiagSum,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::DiagLong) + m.at(GeometryProperty::DiagShort);
+            }
+        });
+
+        rules.push_back({
+            "|d₁ - d₂| = d₁ - d₂",
+            {GeometryProperty::DiagLong, GeometryProperty::DiagShort},
+            GeometryProperty::DiagDiff,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return std::max(0.0, m.at(GeometryProperty::DiagLong) - m.at(GeometryProperty::DiagShort));
+            }
+        });
+
         return rules;
     }
 
@@ -761,7 +856,9 @@ Solver::solve(const ExtractedProblem& problem, QueryTarget target) const {
             if (!candidate.has_value() || !std::isfinite(*candidate)) {
                 continue;
             }
-            if (rule.output != GeometryProperty::AngleDiff && *candidate <= kEps) {
+            if (rule.output != GeometryProperty::AngleDiff
+                && rule.output != GeometryProperty::DiagDiff
+                && *candidate <= kEps) {
                 continue;
             }
 
@@ -793,16 +890,64 @@ Solver::solve(const ExtractedProblem& problem, QueryTarget target) const {
         return std::unexpected(inv.error());
     }
 
-    const auto target_it = knowledge.find(target.property);
+    GeometryProperty resolved_target = target.property;
+    if (!target.label.empty() && problem.vertices.valid()) {
+        if (problem.vertices.is_side(target.label)) {
+            resolved_target = GeometryProperty::Side;
+        } else if (const auto diag_parity = problem.vertices.diagonal_endpoint_parity(target.label);
+                   diag_parity.has_value()) {
+            if (problem.acute_vertex_parity.has_value()) {
+                resolved_target = (*diag_parity == *problem.acute_vertex_parity)
+                    ? GeometryProperty::DiagLong
+                    : GeometryProperty::DiagShort;
+            } else if (knowledge.contains(GeometryProperty::DiagOther)) {
+                resolved_target = GeometryProperty::DiagOther;
+            }
+        }
+    } else if (resolved_target == GeometryProperty::DiagKnown
+               && !knowledge.contains(GeometryProperty::DiagKnown)
+               && knowledge.contains(GeometryProperty::DiagShort)
+               && knowledge.contains(GeometryProperty::DiagLong)) {
+        resolved_target = GeometryProperty::DiagShort;
+    }
+
+    const auto target_it = knowledge.find(resolved_target);
     if (target_it == knowledge.end()) {
         return std::unexpected(std::format(
             "Недостатньо даних для знаходження величини '{}'",
-            property_name_uk(target.property)));
+            property_name_uk(resolved_target)));
+    }
+
+    std::optional<double> secondary;
+    if (target.is_plural) {
+        if (resolved_target == GeometryProperty::AcuteAngle
+            || resolved_target == GeometryProperty::ObtuseAngle) {
+            const GeometryProperty counterpart = (resolved_target == GeometryProperty::AcuteAngle)
+                ? GeometryProperty::ObtuseAngle
+                : GeometryProperty::AcuteAngle;
+            if (const auto other_it = knowledge.find(counterpart);
+                other_it != knowledge.end() && !approx_equal(target_it->second, other_it->second)) {
+                secondary = other_it->second;
+            }
+        } else if (resolved_target == GeometryProperty::DiagShort
+                   || resolved_target == GeometryProperty::DiagLong
+                   || resolved_target == GeometryProperty::DiagKnown) {
+            const GeometryProperty counterpart = (resolved_target == GeometryProperty::DiagShort)
+                ? GeometryProperty::DiagLong
+                : (resolved_target == GeometryProperty::DiagLong)
+                    ? GeometryProperty::DiagShort
+                    : GeometryProperty::DiagOther;
+            if (const auto other_it = knowledge.find(counterpart);
+                other_it != knowledge.end() && !approx_equal(target_it->second, other_it->second)) {
+                secondary = other_it->second;
+            }
+        }
     }
 
     return Solution{
         .value = target_it->second,
-        .unit = std::string(property_unit(target.property)),
+        .secondary_value = secondary,
+        .unit = std::string(property_unit(resolved_target)),
         .steps = std::move(steps)
     };
 }

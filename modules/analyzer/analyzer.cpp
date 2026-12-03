@@ -26,9 +26,62 @@ namespace
         "чому", "який", "яка", "яке", "які", "скільки"
     });
 
-    constexpr auto kDiagonalLemmas = std::to_array<std::string_view>({
-        "діагональ", "діагонал", "бісектриса"
-    });
+    [[nodiscard]] bool is_uppercase_ascii_label(std::string_view form,
+                                                std::size_t min_len,
+                                                std::size_t max_len) noexcept {
+        if (form.size() < min_len || form.size() > max_len) {
+            return false;
+        }
+        return std::ranges::all_of(form, [](unsigned char ch) {
+            return ch >= 'A' && ch <= 'Z';
+        });
+    }
+
+    [[nodiscard]] bool is_plural_countable_target(const ConlluToken& tok) noexcept {
+        return (is_angle_lemma(tok.lemma) || is_diagonal_lemma(tok.lemma))
+            && tok.feats.find("Number=Plur") != std::string::npos;
+    }
+
+    [[nodiscard]] std::optional<RhombusVertices> detect_rhombus_vertices(const ConlluDocument& doc) noexcept {
+        for (const auto& sent : doc.sentences) {
+            for (const auto& tok : sent.tokens) {
+                if (!is_uppercase_ascii_label(tok.form, 4, 4)) {
+                    continue;
+                }
+                const char a = tok.form[0];
+                const char b = tok.form[1];
+                const char c = tok.form[2];
+                const char d = tok.form[3];
+                if (a != b && a != c && a != d && b != c && b != d && c != d) {
+                    return RhombusVertices{{a, b, c, d}};
+                }
+            }
+        }
+        return std::nullopt;
+    }
+
+    [[nodiscard]] bool has_diag_and_side_relation(const ConlluSentence& sent,
+                                                   const ConlluToken& noun) noexcept {
+        bool has_diag = false;
+        bool has_side = false;
+        for (const auto* child : sent.children_of(noun.id)) {
+            if (is_diagonal_lemma(child->lemma)) has_diag = true;
+            if (child->lemma == "сторона") has_side = true;
+            for (const auto* grand : sent.children_of(child->id)) {
+                if (is_diagonal_lemma(grand->lemma)) has_diag = true;
+                if (grand->lemma == "сторона") has_side = true;
+            }
+        }
+        if (has_diag && has_side) {
+            return true;
+        }
+
+        const bool any_diag = std::ranges::any_of(sent.tokens, [](const ConlluToken& t) {
+            return is_diagonal_lemma(t.lemma);
+        });
+        return any_diag && sent.contains_lemma("сторона")
+            && (sent.contains_lemma("між") || sent.contains_lemma("утворювати"));
+    }
 
     struct ModifierRule final {
         std::string_view mod_a;
@@ -86,15 +139,50 @@ namespace
         return false;
     }
 
-    [[nodiscard]] std::optional<QueryTarget> extract_target_from_sentence(const ConlluSentence& sent) {
+    struct ExtractedTargetInfo final {
+        QueryTarget target{};
+        int token_id{};
+    };
+
+    [[nodiscard]] std::optional<ExtractedTargetInfo> extract_target_from_sentence(const ConlluSentence& sent) {
+        auto build_target = [&sent](const ConlluToken& tok, GeometryProperty prop) {
+            return ExtractedTargetInfo{
+                QueryTarget{
+                    .property = prop,
+                    .is_plural = is_plural_countable_target(tok),
+                    .label = extract_attached_label(sent, tok).value_or("")
+                },
+                tok.id
+            };
+        };
+
         for (const auto& tok : sent.tokens) {
             if (!is_query_verb_lemma(tok.lemma)) {
                 continue;
             }
             for (const auto* child : sent.children_of(tok.id)) {
                 if (child->deprel == "obj" || child->deprel == "nsubj" || child->deprel == "obl") {
+                    if (child->lemma == "сума" || child->lemma == "різниця") {
+                        for (const auto* inner : sent.children_of(child->id)) {
+                            if (inner->deprel == "nmod" && is_diagonal_lemma(inner->lemma)) {
+                                const auto prop = (child->lemma == "сума")
+                                    ? GeometryProperty::DiagSum
+                                    : GeometryProperty::DiagDiff;
+                                return ExtractedTargetInfo{QueryTarget{prop, false, ""}, child->id};
+                            }
+                            if (inner->deprel == "nmod" && is_angle_lemma(inner->lemma) && child->lemma == "різниця") {
+                                return ExtractedTargetInfo{QueryTarget{GeometryProperty::AngleDiff, false, ""}, child->id};
+                            }
+                        }
+                    }
                     if (auto prop = classify_geometric_noun(sent, *child)) {
-                        return QueryTarget{*prop};
+                        return build_target(*child, *prop);
+                    }
+                    if (is_uppercase_ascii_label(child->form, 2, 2)) {
+                        return ExtractedTargetInfo{
+                            QueryTarget{GeometryProperty::DiagKnown, false, child->form},
+                            child->id
+                        };
                     }
                 }
             }
@@ -103,14 +191,14 @@ namespace
         for (const auto& tok : sent.tokens) {
             if (tok.deprel == "nsubj" || tok.deprel == "obj") {
                 if (auto prop = classify_geometric_noun(sent, tok)) {
-                    return QueryTarget{*prop};
+                    return build_target(tok, *prop);
                 }
             }
         }
 
         for (const auto& tok : sent.tokens) {
             if (auto prop = classify_geometric_noun(sent, tok)) {
-                return QueryTarget{*prop};
+                return build_target(tok, *prop);
             }
         }
 
@@ -193,12 +281,16 @@ bool ConlluSentence::has_child_lemma(int head_id,
 }
 
 bool is_diagonal_lemma(std::string_view lower_lemma) noexcept {
-    return std::ranges::contains(kDiagonalLemmas, lower_lemma);
+    return lower_lemma.starts_with("діагонал") || lower_lemma == "бісектриса";
+}
+
+bool is_angle_lemma(std::string_view lower_lemma) noexcept {
+    return lower_lemma == "кут" || lower_lemma == "\xE2\x88\xA0";
 }
 
 bool is_geometric_noun_lemma(std::string_view lower_lemma) noexcept {
     if (lower_lemma.empty()) return false;
-    if (is_diagonal_lemma(lower_lemma) || lower_lemma == "кут") {
+    if (is_diagonal_lemma(lower_lemma) || is_angle_lemma(lower_lemma)) {
         return true;
     }
     for (const auto& desc : property_descriptors()) {
@@ -207,6 +299,26 @@ bool is_geometric_noun_lemma(std::string_view lower_lemma) noexcept {
         }
     }
     return false;
+}
+
+std::optional<std::string> extract_attached_label(const ConlluSentence& sent, const ConlluToken& tok) {
+    if (is_uppercase_ascii_label(tok.form, 1, 3)) {
+        return tok.form;
+    }
+    for (const auto* child : sent.children_of(tok.id)) {
+        if ((child->deprel == "flat:title" || child->deprel == "flat"
+             || child->deprel == "nmod" || child->deprel == "appos")
+            && is_uppercase_ascii_label(child->form, 1, 3)) {
+            return child->form;
+        }
+    }
+    for (std::size_t i = 0; i + 1 < sent.tokens.size(); ++i) {
+        if (sent.tokens[i].id == tok.id
+            && is_uppercase_ascii_label(sent.tokens[i + 1].form, 1, 3)) {
+            return sent.tokens[i + 1].form;
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<GeometryProperty>
@@ -235,14 +347,9 @@ classify_geometric_noun(const ConlluSentence& sent,
         return numeric_value.has_value() ? GeometryProperty::DiagKnown : GeometryProperty::DiagOther;
     }
 
-    if (lemma == "кут") {
-        if (!numeric_value.has_value()) {
-            const bool has_diag = std::ranges::any_of(kDiagonalLemmas, [&sent](std::string_view dl) {
-                return sent.contains_lemma(dl);
-            });
-            if (has_diag && sent.contains_lemma("сторона")) {
-                return GeometryProperty::DiagSideAcuteAngle;
-            }
+    if (is_angle_lemma(lemma)) {
+        if (!numeric_value.has_value() && has_diag_and_side_relation(sent, noun)) {
+            return GeometryProperty::DiagSideAcuteAngle;
         }
         for (const auto& rule : kAngleModifierRules) {
             if (sent.has_child_lemma(noun.id, rule.mod_a, rule.mod_b)) {
@@ -339,23 +446,30 @@ std::expected<AnalysisResult, std::string> analyze_conllu(std::string_view raw_c
     AnalysisResult result;
     result.document = std::move(*doc);
     result.is_query_sentence.resize(result.document.sentences.size(), false);
+    result.query_target_token_ids.resize(result.document.sentences.size(), 0);
+    if (const auto verts = detect_rhombus_vertices(result.document); verts.has_value()) {
+        result.vertices = *verts;
+    }
 
-    std::optional<QueryTarget> found_target;
+    std::optional<ExtractedTargetInfo> found_target;
     for (std::size_t i = 0; i < result.document.sentences.size(); ++i) {
         const auto& sent = result.document.sentences[i];
         const bool is_query = is_query_sentence_impl(sent);
         result.is_query_sentence[i] = is_query;
         if (is_query) {
-            if (auto target = extract_target_from_sentence(sent)) {
-                found_target = *target;
+            if (auto info = extract_target_from_sentence(sent)) {
+                result.query_target_token_ids[i] = info->token_id;
+                found_target = std::move(*info);
             }
         }
     }
 
     if (!found_target.has_value()) {
-        for (auto it = result.document.sentences.rbegin(); it != result.document.sentences.rend(); ++it) {
-            if (auto target = extract_target_from_sentence(*it)) {
-                found_target = *target;
+        for (std::size_t i = result.document.sentences.size(); i > 0; --i) {
+            const std::size_t idx = i - 1;
+            if (auto info = extract_target_from_sentence(result.document.sentences[idx])) {
+                result.query_target_token_ids[idx] = info->token_id;
+                found_target = std::move(*info);
                 break;
             }
         }
@@ -365,6 +479,6 @@ std::expected<AnalysisResult, std::string> analyze_conllu(std::string_view raw_c
         return std::unexpected(std::string("Не вдалося визначити шукану величину в запиті задачі"));
     }
 
-    result.target = *found_target;
+    result.target = std::move(found_target->target);
     return result;
 }
