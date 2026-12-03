@@ -81,6 +81,8 @@ struct AnalysisResult final {
     std::vector<int> query_target_token_ids;
     QueryTarget target{};
     RhombusVertices vertices{};
+    RhombusVertices rectangle_vertices{};
+    std::optional<int> rect_host_side_pair{};
 };
 
 [[nodiscard]] std::expected<AnalysisResult, std::string>

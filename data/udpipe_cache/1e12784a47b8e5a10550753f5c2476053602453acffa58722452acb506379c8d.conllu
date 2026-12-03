@@ -1,0 +1,31 @@
+# generator = UDPipe 2, https://lindat.mff.cuni.cz/services/udpipe
+# udpipe_model = ukrainian-iu-ud-2.12-230717
+# udpipe_model_licence = CC BY-NC-SA
+# newdoc
+# newpar
+# sent_id = 1
+# text = Кути, які сторона ромба утворює з його діагоналями, відносяться як 2 : 7.
+1	Кути	кут	NOUN	Ncmpan	Animacy=Inan|Case=Acc|Gender=Masc|Number=Plur	11	nsubj	_	SpaceAfter=No
+2	,	,	PUNCT	U	_	6	punct	_	_
+3	які	який	DET	Pr---npaa	Animacy=Inan|Case=Acc|Number=Plur|PronType=Rel	6	obj	_	_
+4	сторона	сторона	NOUN	Ncfsnn	Animacy=Inan|Case=Nom|Gender=Fem|Number=Sing	6	nsubj	_	_
+5	ромба	ромба	NOUN	Ncmsgn	Animacy=Inan|Case=Gen|Gender=Masc|Number=Sing	4	nmod	_	_
+6	утворює	утворювати	VERB	Vmpip3s	Aspect=Imp|Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin	1	acl:relcl	_	_
+7	з	з	ADP	Spsi	Case=Ins	9	case	_	_
+8	його	його	DET	Pps3--pia	Case=Ins|Number=Plur|Person=3|Poss=Yes|PronType=Prs|Uninflect=Yes	9	det	_	_
+9	діагоналями	діагональ	NOUN	Ncmpin	Animacy=Inan|Case=Ins|Gender=Masc|Number=Plur	6	obl	_	SpaceAfter=No
+10	,	,	PUNCT	U	_	6	punct	_	_
+11	відносяться	відноситися	VERB	Vmpip3p	Aspect=Imp|Mood=Ind|Number=Plur|Person=3|Tense=Pres|VerbForm=Fin	0	root	_	_
+12	як	як	SCONJ	Css	_	13	mark	_	_
+13	2	2	NUM	Mlcmsn	Case=Nom|Gender=Masc|NumType=Card|Uninflect=Yes	11	advcl	_	_
+14	:	:	PUNCT	U	_	15	punct	_	_
+15	7	7	NUM	Mlc-n	Case=Nom|NumType=Card|Uninflect=Yes	13	compound	_	SpaceAfter=No
+16	.	.	PUNCT	U	_	11	punct	_	_
+
+# sent_id = 2
+# text = Знайдіть кути ромба.
+1	Знайдіть	знайти	VERB	Vmem-2p	Aspect=Perf|Mood=Imp|Number=Plur|Person=2|VerbForm=Fin	0	root	_	_
+2	кути	кут	NOUN	Ncmpan	Animacy=Inan|Case=Acc|Gender=Masc|Number=Plur	1	obj	_	_
+3	ромба	ромба	NOUN	Ncfsnn	Animacy=Inan|Animacy[gram]=Anim|Case=Acc|Gender=Masc|Number=Sing	2	nmod	_	SpaceAfter=No
+4	.	.	PUNCT	U	_	1	punct	_	SpaceAfter=No
+

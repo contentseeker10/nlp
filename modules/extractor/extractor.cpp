@@ -300,11 +300,49 @@ namespace
         std::string label;
     };
 
+    struct ComparedAngles final {
+        AngleLabelInfo first{};
+        AngleLabelInfo second{};
+        bool is_less{false};
+    };
+
+    [[nodiscard]] constexpr double angle_weight(VertexAngleKind kind) noexcept {
+        return kind == VertexAngleKind::HalfVertexAngle ? 0.5 : 1.0;
+    }
+
+    [[nodiscard]] std::optional<ComparedAngles>
+    extract_compared_angles(const ConlluSentence& sent,
+                            const RhombusVertices& vertices,
+                            int excluded_target_id) {
+        if (!vertices.valid()) {
+            return std::nullopt;
+        }
+        std::vector<AngleLabelInfo> found;
+        for (const auto& tok : sent.tokens) {
+            if (tok.id == excluded_target_id || !is_angle_lemma(tok.lemma)) {
+                continue;
+            }
+            if (const auto label = extract_attached_label(sent, tok); label.has_value()) {
+                if (const auto info = vertices.classify_angle_label(*label); info.has_value()) {
+                    found.push_back(*info);
+                }
+            }
+        }
+        if (found.size() != 2) {
+            return std::nullopt;
+        }
+        const bool has_less = sent.contains_lemma("менший");
+        const bool has_more = sent.contains_lemma("більший");
+        return ComparedAngles{found[0], found[1], has_less && !has_more};
+    }
+
     struct SentenceExtractionContext final {
         const ConlluSentence& sent;
         std::vector<NumberSpan>& numbers;
         ExtractedProblem& problem;
         std::vector<PendingLabeledDiag>& pending_diags;
+        const RhombusVertices& rect_vertices;
+        std::optional<int> rect_host_side_pair;
         int excluded_target_id{};
         bool has_diag{};
         bool has_angle{};
@@ -330,6 +368,21 @@ namespace
         if (ctx.has_diag) {
             ctx.problem.facts.push_back(Fact{GeometryProperty::DiagRatio, hi / lo});
         } else if (ctx.has_angle) {
+            if (const auto compared = extract_compared_angles(ctx.sent, ctx.problem.vertices, ctx.excluded_target_id);
+                compared.has_value()
+                && compared->first.parity != compared->second.parity
+                && ratio->first > 0.0 && ratio->second > 0.0) {
+                const double raw_ratio = (ratio->first / ratio->second)
+                    * (angle_weight(compared->second.kind) / angle_weight(compared->first.kind));
+                if (raw_ratio >= 1.0) {
+                    ctx.problem.facts.push_back(Fact{GeometryProperty::AngleRatio, raw_ratio});
+                    ctx.problem.acute_vertex_parity = compared->second.parity;
+                } else {
+                    ctx.problem.facts.push_back(Fact{GeometryProperty::AngleRatio, 1.0 / raw_ratio});
+                    ctx.problem.acute_vertex_parity = compared->first.parity;
+                }
+                return;
+            }
             ctx.problem.facts.push_back(Fact{GeometryProperty::AngleRatio, hi / lo});
         }
     }
@@ -343,6 +396,21 @@ namespace
             return;
         }
         if (ctx.has_angle) {
+            if (const auto compared = extract_compared_angles(ctx.sent, ctx.problem.vertices, ctx.excluded_target_id);
+                compared.has_value() && compared->first.parity != compared->second.parity) {
+                const double w1 = angle_weight(compared->first.kind);
+                const double w2 = angle_weight(compared->second.kind);
+                const double effective_k = compared->is_less ? (1.0 / *mult) : *mult;
+                const double raw_ratio = effective_k * (w2 / w1);
+                if (raw_ratio >= 1.0) {
+                    ctx.problem.facts.push_back(Fact{GeometryProperty::AngleRatio, raw_ratio});
+                    ctx.problem.acute_vertex_parity = compared->second.parity;
+                } else {
+                    ctx.problem.facts.push_back(Fact{GeometryProperty::AngleRatio, 1.0 / raw_ratio});
+                    ctx.problem.acute_vertex_parity = compared->first.parity;
+                }
+                return;
+            }
             ctx.problem.facts.push_back(Fact{GeometryProperty::AngleRatio, *mult});
         } else if (ctx.has_diag) {
             ctx.problem.facts.push_back(Fact{GeometryProperty::DiagRatio, *mult});
@@ -356,6 +424,40 @@ namespace
         for (auto& num : ctx.numbers) {
             if (num.consumed || !num.is_angle) continue;
             if (num.idx > 0 && ctx.sent.tokens[num.idx - 1].lemma == "на") {
+                if (const auto compared = extract_compared_angles(ctx.sent, ctx.problem.vertices, ctx.excluded_target_id);
+                    compared.has_value()) {
+                    const double delta = compared->is_less ? -num.normalized_value : num.normalized_value;
+                    const double w1 = angle_weight(compared->first.kind);
+                    const double w2 = angle_weight(compared->second.kind);
+                    if (compared->first.parity != compared->second.parity) {
+                        const double theta2 = (w1 * 180.0 - delta) / (w1 + w2);
+                        const double theta1 = 180.0 - theta2;
+                        if (theta2 > 0.0 && theta2 < 180.0) {
+                            if (theta2 <= theta1) {
+                                ctx.problem.facts.push_back(Fact{GeometryProperty::AcuteAngle, theta2});
+                                ctx.problem.acute_vertex_parity = compared->second.parity;
+                            } else {
+                                ctx.problem.facts.push_back(Fact{GeometryProperty::AcuteAngle, theta1});
+                                ctx.problem.acute_vertex_parity = compared->first.parity;
+                            }
+                            num.consumed = true;
+                            return;
+                        }
+                    } else if (std::abs(w1 - w2) > 1e-6) {
+                        const double theta = std::abs(delta) / std::abs(w1 - w2);
+                        if (theta > 0.0 && theta < 180.0) {
+                            if (theta <= 90.0) {
+                                ctx.problem.facts.push_back(Fact{GeometryProperty::AcuteAngle, theta});
+                                ctx.problem.acute_vertex_parity = compared->first.parity;
+                            } else {
+                                ctx.problem.facts.push_back(Fact{GeometryProperty::ObtuseAngle, theta});
+                                ctx.problem.acute_vertex_parity = (compared->first.parity + 1) % 2;
+                            }
+                            num.consumed = true;
+                            return;
+                        }
+                    }
+                }
                 ctx.problem.facts.push_back(Fact{GeometryProperty::AngleDiff, num.normalized_value});
                 num.consumed = true;
                 return;
@@ -422,17 +524,14 @@ namespace
         if (!label.has_value()) {
             return;
         }
-        const char vertex = label->size() == 3
-            ? (*label)[1]
-            : (label->size() == 1 ? (*label)[0] : '\0');
-        const auto v_idx = problem.vertices.index_of(vertex);
-        if (!v_idx.has_value()) {
+        const auto info = problem.vertices.classify_angle_label(*label);
+        if (!info.has_value() || info->kind != VertexAngleKind::VertexAngle) {
             return;
         }
         if (prop == GeometryProperty::AcuteAngle && value < 90.0) {
-            problem.acute_vertex_parity = *v_idx % 2;
+            problem.acute_vertex_parity = info->parity;
         } else if (prop == GeometryProperty::ObtuseAngle && value > 90.0) {
-            problem.acute_vertex_parity = (*v_idx + 1) % 2;
+            problem.acute_vertex_parity = (info->parity + 1) % 2;
         }
     }
 
@@ -440,15 +539,63 @@ namespace
                                const NumberSpan& span,
                                const ConlluToken& effective) {
         if (is_two_letter_segment(effective)) {
-            if (!ctx.problem.vertices.valid()) {
-                return;
+            if (ctx.problem.vertices.valid()) {
+                if (ctx.problem.vertices.is_side(effective.form)) {
+                    ctx.problem.facts.push_back(Fact{GeometryProperty::Side, span.normalized_value});
+                    return;
+                }
+                if (ctx.problem.vertices.diagonal_endpoint_parity(effective.form).has_value()) {
+                    ctx.pending_diags.push_back(PendingLabeledDiag{span.normalized_value, effective.form});
+                    return;
+                }
             }
-            if (ctx.problem.vertices.is_side(effective.form)) {
-                ctx.problem.facts.push_back(Fact{GeometryProperty::Side, span.normalized_value});
-            } else if (ctx.problem.vertices.diagonal_endpoint_parity(effective.form).has_value()) {
-                ctx.pending_diags.push_back(PendingLabeledDiag{span.normalized_value, effective.form});
+            if (ctx.problem.figure == FigureKind::RhombusInRectangle && ctx.rect_vertices.valid()) {
+                if (const auto sp = ctx.rect_vertices.side_pair_id(effective.form); sp.has_value()) {
+                    if (ctx.rect_host_side_pair.has_value()) {
+                        const auto prop = (*sp == *ctx.rect_host_side_pair)
+                            ? GeometryProperty::RectHostSide
+                            : GeometryProperty::RectOtherSide;
+                        ctx.problem.facts.push_back(Fact{prop, span.normalized_value});
+                    }
+                    return;
+                }
+                if (ctx.rect_vertices.diagonal_endpoint_parity(effective.form).has_value()) {
+                    ctx.problem.facts.push_back(Fact{GeometryProperty::RectDiag, span.normalized_value});
+                }
             }
             return;
+        }
+
+        if (is_angle_lemma(effective.lemma) && ctx.problem.vertices.valid()) {
+            if (const auto label = extract_attached_label(ctx.sent, effective); label.has_value()) {
+                if (const auto info = ctx.problem.vertices.classify_angle_label(*label); info.has_value()) {
+                    if (info->kind == VertexAngleKind::HalfVertexAngle) {
+                        const bool is_acute_half = span.normalized_value <= 45.0;
+                        const auto half_prop = is_acute_half
+                            ? GeometryProperty::DiagSideAcuteAngle
+                            : GeometryProperty::DiagSideObtuseAngle;
+                        ctx.problem.facts.push_back(Fact{half_prop, span.normalized_value});
+                        if (span.normalized_value < 45.0) {
+                            ctx.problem.acute_vertex_parity = info->parity;
+                        } else if (span.normalized_value > 45.0) {
+                            ctx.problem.acute_vertex_parity = (info->parity + 1) % 2;
+                        }
+                        return;
+                    }
+                } else if (ctx.problem.figure == FigureKind::RhombusInRectangle && ctx.rect_vertices.valid()) {
+                    const auto rect_angle = ctx.rect_vertices.classify_angle_label(*label);
+                    if (rect_angle.has_value()
+                        && rect_angle->kind == VertexAngleKind::HalfVertexAngle
+                        && rect_angle->side_pair.has_value()
+                        && ctx.rect_host_side_pair.has_value()) {
+                        const double phi = (*rect_angle->side_pair == *ctx.rect_host_side_pair)
+                            ? span.normalized_value
+                            : (90.0 - span.normalized_value);
+                        ctx.problem.facts.push_back(Fact{GeometryProperty::RectDiagHostAngle, phi});
+                    }
+                    return;
+                }
+            }
         }
 
         const auto prop = classify_geometric_noun(ctx.sent, effective, span.normalized_value);
@@ -525,15 +672,22 @@ Extractor::extract(const AnalysisResult& analysis) const {
     ExtractedProblem problem;
     problem.figure = FigureKind::Rhombus;
     problem.vertices = analysis.vertices;
+    if (analysis.rectangle_vertices.valid()
+        && analysis.vertices.valid()
+        && analysis.rectangle_vertices.shares_opposite_vertices_with(analysis.vertices)) {
+        problem.figure = FigureKind::RhombusInRectangle;
+    }
     std::vector<PendingLabeledDiag> pending_diags;
 
     for (std::size_t s_idx = 0; s_idx < analysis.document.sentences.size(); ++s_idx) {
         const auto& sent = analysis.document.sentences[s_idx];
 
-        for (const auto& fig : figure_descriptors()) {
-            if (!fig.trigger_lemma.empty() && fig.kind != FigureKind::Rhombus
-                && sent.contains_lemma(fig.trigger_lemma)) {
-                problem.figure = fig.kind;
+        if (problem.figure == FigureKind::Rhombus) {
+            for (const auto& fig : figure_descriptors()) {
+                if (!fig.trigger_lemma.empty() && fig.kind != FigureKind::Rhombus
+                    && sent.contains_lemma(fig.trigger_lemma)) {
+                    problem.figure = fig.kind;
+                }
             }
         }
 
@@ -550,6 +704,8 @@ Extractor::extract(const AnalysisResult& analysis) const {
             .numbers = numbers,
             .problem = problem,
             .pending_diags = pending_diags,
+            .rect_vertices = analysis.rectangle_vertices,
+            .rect_host_side_pair = analysis.rect_host_side_pair,
             .excluded_target_id = excluded_target_id,
             .has_diag = sentence_contains_diag(sent),
             .has_angle = has_angle,

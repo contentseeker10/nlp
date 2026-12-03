@@ -1,0 +1,32 @@
+# generator = UDPipe 2, https://lindat.mff.cuni.cz/services/udpipe
+# udpipe_model = ukrainian-iu-ud-2.12-230717
+# udpipe_model_licence = CC BY-NC-SA
+# newdoc
+# newpar
+# sent_id = 1
+# text = На стороні BC квадрата ABCD позначили точку K так, що кут AK = 2 BK.
+1	На	на	ADP	Spsl	Case=Loc	2	case	_	_
+2	стороні	сторона	NOUN	Ncfsln	Animacy=Inan|Case=Loc|Gender=Fem|Number=Sing	6	obl	_	_
+3	BC	BC	X	X	Foreign=Yes	2	nmod	_	_
+4	квадрата	квадрат	NOUN	Ncmsgn	Animacy=Inan|Case=Gen|Gender=Masc|Number=Sing	2	nmod	_	_
+5	ABCD	ABCD	X	X	Foreign=Yes	4	flat:title	_	_
+6	позначили	позначити	VERB	Vmeis-p	Aspect=Perf|Mood=Ind|Number=Plur|Tense=Past|VerbForm=Fin	0	root	_	_
+7	точку	точка	NOUN	Ncfsan	Animacy=Inan|Case=Acc|Gender=Fem|Number=Sing	6	obj	_	_
+8	K	K	X	X	Foreign=Yes	7	flat:title	_	_
+9	так	так	ADV	Pd------r	PronType=Dem	6	advmod	_	SpaceAfter=No
+10	,	,	PUNCT	U	_	12	punct	_	_
+11	що	що	SCONJ	Css	_	12	mark	_	_
+12	кут	кут	NOUN	Ncmsnn	Animacy=Inan|Case=Nom|Gender=Masc|Number=Sing	9	advcl	_	_
+13	AK	AK	X	X	Foreign=Yes	12	flat:title	_	_
+14	=	=	PUNCT	U	_	16	punct	_	_
+15	2	2	NUM	Mlcmsn	Case=Nom|Gender=Masc|NumType=Card|Uninflect=Yes	16	nummod	_	_
+16	BK	BK	X	X	Foreign=Yes	12	flat:title	_	SpaceAfter=No
+17	.	.	PUNCT	U	_	6	punct	_	_
+
+# sent_id = 2
+# text = Знайдіть кут KAD.
+1	Знайдіть	знайти	VERB	Vmem-2p	Aspect=Perf|Mood=Imp|Number=Plur|Person=2|VerbForm=Fin	0	root	_	_
+2	кут	кут	NOUN	Ncmsan	Animacy=Inan|Case=Acc|Gender=Masc|Number=Sing	1	obj	_	_
+3	KAD	KAD	X	X	Foreign=Yes	2	flat:title	_	SpaceAfter=No
+4	.	.	PUNCT	U	_	1	punct	_	SpaceAfter=No
+

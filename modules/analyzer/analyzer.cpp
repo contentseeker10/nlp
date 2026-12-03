@@ -42,9 +42,37 @@ namespace
             && tok.feats.find("Number=Plur") != std::string::npos;
     }
 
-    [[nodiscard]] std::optional<RhombusVertices> detect_rhombus_vertices(const ConlluDocument& doc) noexcept {
+    [[nodiscard]] bool token_matches_prefix(const ConlluToken* tok,
+                                            std::string_view prefix) noexcept {
+        if (tok == nullptr) {
+            return false;
+        }
+        return tok->lemma.starts_with(prefix) || tok->form_lower.starts_with(prefix);
+    }
+
+    [[nodiscard]] bool token_is_rhombus_family(const ConlluToken* tok) noexcept {
+        return token_matches_prefix(tok, "ромб")
+            || token_matches_prefix(tok, "квадрат")
+            || token_matches_prefix(tok, "паралелограм");
+    }
+
+    [[nodiscard]] bool token_is_outer_non_rhombus(const ConlluToken* tok) noexcept {
+        return token_matches_prefix(tok, "прямокутник")
+            || token_matches_prefix(tok, "трапец")
+            || token_matches_prefix(tok, "трикут");
+    }
+
+    void detect_figure_vertices(const ConlluDocument& doc, AnalysisResult& result) noexcept {
+        std::optional<RhombusVertices> fallback_verts;
+        bool has_outer_figure = false;
+
         for (const auto& sent : doc.sentences) {
-            for (const auto& tok : sent.tokens) {
+            for (std::size_t i = 0; i < sent.tokens.size(); ++i) {
+                const auto& tok = sent.tokens[i];
+                if (token_is_outer_non_rhombus(&tok)) {
+                    has_outer_figure = true;
+                }
+
                 if (!is_uppercase_ascii_label(tok.form, 4, 4)) {
                     continue;
                 }
@@ -52,12 +80,86 @@ namespace
                 const char b = tok.form[1];
                 const char c = tok.form[2];
                 const char d = tok.form[3];
-                if (a != b && a != c && a != d && b != c && b != d && c != d) {
-                    return RhombusVertices{{a, b, c, d}};
+                if (a == b || a == c || a == d || b == c || b == d || c == d) {
+                    continue;
+                }
+
+                const RhombusVertices verts{{a, b, c, d}};
+                const ConlluToken* head = sent.find_by_id(tok.head);
+                const ConlluToken* prev = i > 0 ? &sent.tokens[i - 1] : nullptr;
+
+                if (token_matches_prefix(head, "прямокутник")
+                    || token_matches_prefix(prev, "прямокутник")) {
+                    if (!result.rectangle_vertices.valid()) {
+                        result.rectangle_vertices = verts;
+                    }
+                    continue;
+                }
+
+                if (token_is_rhombus_family(head) || token_is_rhombus_family(prev)) {
+                    result.vertices = verts;
+                    continue;
+                }
+
+                if (!token_is_outer_non_rhombus(head)
+                    && !token_is_outer_non_rhombus(prev)
+                    && !fallback_verts.has_value()) {
+                    fallback_verts = verts;
                 }
             }
         }
-        return std::nullopt;
+
+        if (!result.vertices.valid() && fallback_verts.has_value() && !has_outer_figure) {
+            result.vertices = *fallback_verts;
+        }
+
+        if (!result.rectangle_vertices.valid()
+            || !result.vertices.valid()
+            || !result.rectangle_vertices.shares_opposite_vertices_with(result.vertices)) {
+            return;
+        }
+
+        for (const auto& sent : doc.sentences) {
+            bool has_rhombus_extra_vertex = false;
+            for (const auto& tok : sent.tokens) {
+                if (tok.form.size() == 1
+                    && tok.form[0] >= 'A' && tok.form[0] <= 'Z'
+                    && result.vertices.index_of(tok.form[0]).has_value()
+                    && !result.rectangle_vertices.index_of(tok.form[0]).has_value()) {
+                    has_rhombus_extra_vertex = true;
+                    break;
+                }
+            }
+
+            if (!sent.contains_lemma("точка")
+                && !has_rhombus_extra_vertex
+                && !sent.contains_lemma("сторона")) {
+                continue;
+            }
+
+            std::optional<int> candidate_pair;
+            bool consistent = true;
+            for (const auto& tok : sent.tokens) {
+                if (!is_uppercase_ascii_label(tok.form, 2, 2)) {
+                    continue;
+                }
+                const auto sp = result.rectangle_vertices.side_pair_id(tok.form);
+                if (!sp.has_value()) {
+                    continue;
+                }
+                if (!candidate_pair.has_value()) {
+                    candidate_pair = *sp;
+                } else if (*candidate_pair != *sp) {
+                    consistent = false;
+                    break;
+                }
+            }
+
+            if (consistent && candidate_pair.has_value()) {
+                result.rect_host_side_pair = *candidate_pair;
+                break;
+            }
+        }
     }
 
     [[nodiscard]] bool has_diag_and_side_relation(const ConlluSentence& sent,
@@ -447,9 +549,7 @@ std::expected<AnalysisResult, std::string> analyze_conllu(std::string_view raw_c
     result.document = std::move(*doc);
     result.is_query_sentence.resize(result.document.sentences.size(), false);
     result.query_target_token_ids.resize(result.document.sentences.size(), 0);
-    if (const auto verts = detect_rhombus_vertices(result.document); verts.has_value()) {
-        result.vertices = *verts;
-    }
+    detect_figure_vertices(result.document, result);
 
     std::optional<ExtractedTargetInfo> found_target;
     for (std::size_t i = 0; i < result.document.sentences.size(); ++i) {

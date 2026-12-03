@@ -41,6 +41,10 @@ namespace
         {GeometryProperty::DiagRatio,           "відношення діагоналей",                   "",    ValueDomain::PositiveScalar,      "",         ""},
         {GeometryProperty::AngleRatio,          "відношення кутів",                        "",    ValueDomain::PositiveScalar,      "",         ""},
         {GeometryProperty::AngleDiff,           "різниця кутів",                           "°",   ValueDomain::NonNegativeAngleDiff,"",         ""},
+        {GeometryProperty::RectHostSide,        "сторона прямокутника (з вершинами ромба)", "см", ValueDomain::PositiveScalar,     "",         ""},
+        {GeometryProperty::RectOtherSide,       "сусідня сторона прямокутника",             "см", ValueDomain::PositiveScalar,     "",         ""},
+        {GeometryProperty::RectDiag,            "діагональ прямокутника",                   "см", ValueDomain::PositiveScalar,     "",         ""},
+        {GeometryProperty::RectDiagHostAngle,   "кут діагоналі прямокутника зі стороною",   "°",  ValueDomain::OpenAngle180,       "",         ""},
     });
 
     constexpr PropertyDescriptor kUnknownPropertyDescriptor{
@@ -48,10 +52,11 @@ namespace
     };
 
     constexpr auto kFigureDescriptors = std::to_array<FigureDescriptor>({
-        {FigureKind::PlanarFigure,  "Планіметрична фігура", ""},
-        {FigureKind::Parallelogram, "Паралелограм",         "паралелограм"},
-        {FigureKind::Rhombus,       "Ромб",                 "ромб"},
-        {FigureKind::Square,        "Квадрат",              "квадрат"},
+        {FigureKind::PlanarFigure,       "Планіметрична фігура",          ""},
+        {FigureKind::Parallelogram,      "Паралелограм",                  "паралелограм"},
+        {FigureKind::Rhombus,            "Ромб",                          "ромб"},
+        {FigureKind::Square,             "Квадрат",                       "квадрат"},
+        {FigureKind::RhombusInRectangle, "Ромб, вписаний у прямокутник",  ""},
     });
 
     [[nodiscard]] constexpr double to_rad(double deg) noexcept {
@@ -690,6 +695,113 @@ namespace
         };
     }
 
+    [[nodiscard]] std::vector<InferenceRule> build_rhombus_in_rectangle_rules() {
+        std::vector<InferenceRule> rules;
+
+        rules.push_back({
+            "b = L * tg(φ) (прямокутний трикутник прямокутника)",
+            {GeometryProperty::RectHostSide, GeometryProperty::RectDiagHostAngle},
+            GeometryProperty::RectOtherSide,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double phi = m.at(GeometryProperty::RectDiagHostAngle);
+                if (phi <= kEps || phi >= 90.0 - kEps) return std::nullopt;
+                return m.at(GeometryProperty::RectHostSide) * std::tan(to_rad(phi));
+            }
+        });
+
+        rules.push_back({
+            "L = b / tg(φ) (прямокутний трикутник прямокутника)",
+            {GeometryProperty::RectOtherSide, GeometryProperty::RectDiagHostAngle},
+            GeometryProperty::RectHostSide,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double phi = m.at(GeometryProperty::RectDiagHostAngle);
+                if (phi <= kEps || phi >= 90.0 - kEps) return std::nullopt;
+                return m.at(GeometryProperty::RectOtherSide) / std::tan(to_rad(phi));
+            }
+        });
+
+        rules.push_back({
+            "L = d * cos(φ) (проекція діагоналі прямокутника)",
+            {GeometryProperty::RectDiag, GeometryProperty::RectDiagHostAngle},
+            GeometryProperty::RectHostSide,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double phi = m.at(GeometryProperty::RectDiagHostAngle);
+                if (phi <= kEps || phi >= 90.0 - kEps) return std::nullopt;
+                return m.at(GeometryProperty::RectDiag) * std::cos(to_rad(phi));
+            }
+        });
+
+        rules.push_back({
+            "b = d * sin(φ) (протилежний катет прямокутника)",
+            {GeometryProperty::RectDiag, GeometryProperty::RectDiagHostAngle},
+            GeometryProperty::RectOtherSide,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double phi = m.at(GeometryProperty::RectDiagHostAngle);
+                if (phi <= kEps || phi >= 90.0 - kEps) return std::nullopt;
+                return m.at(GeometryProperty::RectDiag) * std::sin(to_rad(phi));
+            }
+        });
+
+        rules.push_back({
+            "d = sqrt(L² + b²) (діагональ прямокутника)",
+            {GeometryProperty::RectHostSide, GeometryProperty::RectOtherSide},
+            GeometryProperty::RectDiag,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return std::hypot(m.at(GeometryProperty::RectHostSide),
+                                  m.at(GeometryProperty::RectOtherSide));
+            }
+        });
+
+        rules.push_back({
+            "b = sqrt(d² - L²)",
+            {GeometryProperty::RectDiag, GeometryProperty::RectHostSide},
+            GeometryProperty::RectOtherSide,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double d = m.at(GeometryProperty::RectDiag);
+                const double l = m.at(GeometryProperty::RectHostSide);
+                const double diff = d * d - l * l;
+                if (diff <= kEps) return std::nullopt;
+                return std::sqrt(diff);
+            }
+        });
+
+        rules.push_back({
+            "L = sqrt(d² - b²)",
+            {GeometryProperty::RectDiag, GeometryProperty::RectOtherSide},
+            GeometryProperty::RectHostSide,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double d = m.at(GeometryProperty::RectDiag);
+                const double w = m.at(GeometryProperty::RectOtherSide);
+                const double diff = d * d - w * w;
+                if (diff <= kEps) return std::nullopt;
+                return std::sqrt(diff);
+            }
+        });
+
+        rules.push_back({
+            "a = (L² + b²) / (2L) (ромб, вписаний у прямокутник)",
+            {GeometryProperty::RectHostSide, GeometryProperty::RectOtherSide},
+            GeometryProperty::Side,
+            [](const PropertyMap& m) -> std::optional<double> {
+                const double l = m.at(GeometryProperty::RectHostSide);
+                const double w = m.at(GeometryProperty::RectOtherSide);
+                if (w > l + 1e-4) return std::nullopt;
+                return (l * l + w * w) / (2.0 * l);
+            }
+        });
+
+        rules.push_back({
+            "Спільна діагональ ромба і прямокутника",
+            {GeometryProperty::RectDiag},
+            GeometryProperty::DiagKnown,
+            [](const PropertyMap& m) -> std::optional<double> {
+                return m.at(GeometryProperty::RectDiag);
+            }
+        });
+
+        return rules;
+    }
+
     [[nodiscard]] bool all_inputs_present(const PropertyMap& map,
                                           const std::vector<GeometryProperty>& inputs) noexcept {
         return std::ranges::all_of(inputs, [&map](GeometryProperty key) {
@@ -776,6 +888,12 @@ PlanimetryOntology::PlanimetryOntology() {
         "Square",
         FigureKind::Rhombus,
         build_square_rules()
+    });
+    _concepts.push_back(ConceptNode{
+        FigureKind::RhombusInRectangle,
+        "RhombusInRectangle",
+        FigureKind::Rhombus,
+        build_rhombus_in_rectangle_rules()
     });
 }
 
@@ -902,6 +1020,18 @@ Solver::solve(const ExtractedProblem& problem, QueryTarget target) const {
                     : GeometryProperty::DiagShort;
             } else if (knowledge.contains(GeometryProperty::DiagOther)) {
                 resolved_target = GeometryProperty::DiagOther;
+            }
+        } else if (const auto angle_info = problem.vertices.classify_angle_label(target.label);
+                   angle_info.has_value() && problem.acute_vertex_parity.has_value()) {
+            const bool is_acute = (angle_info->parity == *problem.acute_vertex_parity);
+            if (angle_info->kind == VertexAngleKind::VertexAngle) {
+                resolved_target = is_acute
+                    ? GeometryProperty::AcuteAngle
+                    : GeometryProperty::ObtuseAngle;
+            } else {
+                resolved_target = is_acute
+                    ? GeometryProperty::DiagSideAcuteAngle
+                    : GeometryProperty::DiagSideObtuseAngle;
             }
         }
     } else if (resolved_target == GeometryProperty::DiagKnown

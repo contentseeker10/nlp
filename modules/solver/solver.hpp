@@ -20,7 +20,8 @@ enum class FigureKind {
     PlanarFigure,
     Parallelogram,
     Rhombus,
-    Square
+    Square,
+    RhombusInRectangle
 };
 
 enum class GeometryProperty {
@@ -43,7 +44,11 @@ enum class GeometryProperty {
     DiagSideObtuseAngle,
     DiagRatio,
     AngleRatio,
-    AngleDiff
+    AngleDiff,
+    RectHostSide,
+    RectOtherSide,
+    RectDiag,
+    RectDiagHostAngle
 };
 
 enum class ValueDomain {
@@ -51,6 +56,17 @@ enum class ValueDomain {
     NonNegativeScalar,
     OpenAngle180,
     NonNegativeAngleDiff
+};
+
+enum class VertexAngleKind {
+    VertexAngle,
+    HalfVertexAngle
+};
+
+struct AngleLabelInfo final {
+    int parity{};
+    VertexAngleKind kind{VertexAngleKind::VertexAngle};
+    std::optional<int> side_pair{};
 };
 
 struct RhombusVertices final {
@@ -95,6 +111,83 @@ struct RhombusVertices final {
             return *i % 2;
         }
         return std::nullopt;
+    }
+
+    [[nodiscard]] std::optional<int> side_pair_id(std::string_view seg) const noexcept {
+        if (!valid() || seg.size() != 2) {
+            return std::nullopt;
+        }
+        const auto i = index_of(seg[0]);
+        const auto j = index_of(seg[1]);
+        if (!i.has_value() || !j.has_value() || *i == *j) {
+            return std::nullopt;
+        }
+        const int diff = (*i - *j + 4) % 4;
+        if (diff != 1 && diff != 3) {
+            return std::nullopt;
+        }
+        if ((*i == 0 && *j == 1) || (*i == 1 && *j == 0)
+            || (*i == 2 && *j == 3) || (*i == 3 && *j == 2)) {
+            return 0;
+        }
+        return 1;
+    }
+
+    [[nodiscard]] std::optional<AngleLabelInfo> classify_angle_label(std::string_view label) const noexcept {
+        if (!valid()) {
+            return std::nullopt;
+        }
+        if (label.size() == 1) {
+            if (const auto idx = index_of(label[0]); idx.has_value()) {
+                return AngleLabelInfo{*idx % 2, VertexAngleKind::VertexAngle, std::nullopt};
+            }
+            return std::nullopt;
+        }
+        if (label.size() == 3) {
+            const auto v = index_of(label[1]);
+            const auto a = index_of(label[0]);
+            const auto b = index_of(label[2]);
+            if (!v.has_value() || !a.has_value() || !b.has_value()
+                || *a == *v || *b == *v || *a == *b) {
+                return std::nullopt;
+            }
+            const std::array<char, 2> r1{label[1], label[0]};
+            const std::array<char, 2> r2{label[1], label[2]};
+            const std::string_view ray1(r1.data(), 2);
+            const std::string_view ray2(r2.data(), 2);
+
+            const auto s1 = side_pair_id(ray1);
+            const auto s2 = side_pair_id(ray2);
+            const auto d1 = diagonal_endpoint_parity(ray1);
+            const auto d2 = diagonal_endpoint_parity(ray2);
+
+            if (s1.has_value() && s2.has_value()) {
+                return AngleLabelInfo{*v % 2, VertexAngleKind::VertexAngle, std::nullopt};
+            }
+            if (s1.has_value() && d2.has_value()) {
+                return AngleLabelInfo{*v % 2, VertexAngleKind::HalfVertexAngle, *s1};
+            }
+            if (d1.has_value() && s2.has_value()) {
+                return AngleLabelInfo{*v % 2, VertexAngleKind::HalfVertexAngle, *s2};
+            }
+        }
+        return std::nullopt;
+    }
+
+    [[nodiscard]] bool shares_opposite_vertices_with(const RhombusVertices& other) const noexcept {
+        if (!valid() || !other.valid()) {
+            return false;
+        }
+        for (int k = 0; k < 2; ++k) {
+            const std::array<char, 2> pair{
+                order[static_cast<std::size_t>(k)],
+                order[static_cast<std::size_t>(k + 2)]
+            };
+            if (other.diagonal_endpoint_parity(std::string_view(pair.data(), 2)).has_value()) {
+                return true;
+            }
+        }
+        return false;
     }
 };
 
